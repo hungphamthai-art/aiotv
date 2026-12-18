@@ -37,6 +37,7 @@ class YouTubeAccount(
         const val ID = "youtube"
         const val SCOPE = "https://www.googleapis.com/auth/youtube"
         private const val API = "https://www.googleapis.com/youtube/v3"
+        const val WATCH_PLAYLIST = "Đã xem trên NEXORA"
     }
 
     override val method = AuthMethod.DEVICE_CODE
@@ -93,7 +94,7 @@ class YouTubeAccount(
 
     override suspend fun signOut() {
         accounts.refreshToken(ID)?.let { tok -> runCatching { post("https://oauth2.googleapis.com/revoke", mapOf("token" to tok)) } }
-        accounts.signOut(ID); access = null; likedCache = null; st.value = AuthState.SignedOut
+        accounts.signOut(ID); access = null; likedCache = null; watchedCache = null; watchPlaylist = null; recorded.clear(); st.value = AuthState.SignedOut
     }
 
     private suspend fun token(): String {
@@ -176,6 +177,61 @@ class YouTubeAccount(
     suspend fun likedMusic(): List<Item> = liked().filter { it.second == "10" }.map { (v, _) ->
         v.copy(url = v.url.replace("www.youtube.com", "music.youtube.com"), kind = Kind.SONG,
             author = v.author.removeSuffix(" - Topic"))
+    }
+
+    // ---------- "Đã xem trên NEXORA": watches recorded on the account ----------
+    // The YouTube Data API cannot write the account's real watch history (only the YouTube apps can),
+    // so videos watched here go into a private playlist on the account instead. It is visible in the
+    // YouTube app (Library → Playlists) and the suggestions here read it back.
+
+    private var watchPlaylist: String? = null
+    private val recorded = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+    private var watchedCache: Pair<Long, List<Item>>? = null
+
+    private suspend fun watchPlaylistId(create: Boolean): String? {
+        watchPlaylist?.let { return it }
+        val a = api("GET", "playlists?part=snippet&mine=true&maxResults=50").optJSONArray("items")
+        val found = (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }
+            .firstOrNull { it.getJSONObject("snippet").optString("title") == WATCH_PLAYLIST }?.getString("id")
+        watchPlaylist = found ?: if (!create) return null else api("POST", "playlists?part=snippet,status", JSONObject()
+            .put("snippet", JSONObject().put("title", WATCH_PLAYLIST).put("description", "Video đã xem trên NEXORA (TV). Do ứng dụng NEXORA tạo."))
+            .put("status", JSONObject().put("privacyStatus", "private")).toString()).getString("id")
+        return watchPlaylist
+    }
+
+    /** Records a watched video on the account (newest first, no repeats in a row). */
+    suspend fun recordWatched(videoId: String) {
+        if (!signedIn || !recorded.add(videoId)) return
+        val pl = watchPlaylistId(create = true) ?: return
+        api("POST", "playlistItems?part=snippet", JSONObject().put("snippet", JSONObject()
+            .put("playlistId", pl).put("position", 0)
+            .put("resourceId", JSONObject().put("kind", "youtube#video").put("videoId", videoId))).toString())
+        watchedCache = null
+    }
+
+    /** Videos recorded by [recordWatched], newest first (up to 100); cached 10 min. */
+    suspend fun watchedHere(): List<Item> {
+        watchedCache?.takeIf { System.currentTimeMillis() - it.first < 600_000 }?.let { return it.second }
+        val pl = watchPlaylistId(create = false) ?: return emptyList()
+        val out = ArrayList<Item>(); var page: String? = null
+        do {
+            val r = api("GET", "playlistItems?part=snippet&maxResults=50&playlistId=$pl" + (page?.let { "&pageToken=$it" } ?: ""))
+            val a = r.optJSONArray("items")
+            for (i in 0 until (a?.length() ?: 0)) {
+                val sn = a!!.getJSONObject(i).getJSONObject("snippet")
+                val vid = sn.optJSONObject("resourceId")?.optString("videoId") ?: continue
+                val ch = sn.optString("videoOwnerChannelTitle")
+                val title = sn.optString("title")
+                if (title == "Deleted video" || title == "Private video") continue
+                val music = Takeout.looksLikeMusic(title, ch)
+                out += Item(if (music) "https://music.youtube.com/watch?v=$vid" else "https://www.youtube.com/watch?v=$vid", title,
+                    author = ch.removeSuffix(" - Topic"), authorUrl = sn.optString("videoOwnerChannelId").ifBlank { null }?.let { "https://www.youtube.com/channel/$it" },
+                    thumb = thumb(sn), kind = if (music) Kind.SONG else Kind.VIDEO)
+            }
+            page = r.optString("nextPageToken").ifBlank { null }
+        } while (page != null && out.size < 100)
+        watchedCache = System.currentTimeMillis() to out
+        return out
     }
 
     /** The account's own playlists. */

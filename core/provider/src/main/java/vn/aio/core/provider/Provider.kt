@@ -17,6 +17,8 @@ enum class Section {
     HOME, MOVIES, SERIES, LIVE_TV, ANIME, MUSIC, SUBSCRIPTIONS, YOUTUBE,
     /** The viewer's own media: Jellyfin, Subsonic/Navidrome, files on this TV. */
     PERSONAL,
+    /** Short vertical videos (YouTube Shorts), watched one after another. */
+    SHORTS,
 }
 
 enum class SearchScope { VIDEOS, MUSIC, TITLES }

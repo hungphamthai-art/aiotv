@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import vn.aio.core.data.Media
@@ -156,6 +157,27 @@ fun SplashScreen(onDone: () -> Unit = {}, previewAt: Float? = null) {
                                 val wr = r * (0.95f + 2.2f * wave)
                                 drawCircle(Nx.Violet, wr, center, alpha = 0.55f * (1f - wave), style = Stroke((1.5f + 3.5f * (1f - wave)) * density))
                                 drawCircle(Nx.Ice, wr * 0.96f, center, alpha = 0.35f * (1f - wave), style = Stroke(1.2f * density))
+                            }
+                            // Sparks thrown out with the shockwave.
+                            if (wave in 0.001f..0.999f) for (i in 0 until 28) {
+                                val a = i * 12.86f + (i % 3) * 4f
+                                val rad = Math.toRadians(a.toDouble())
+                                val d = r * (1.0f + (2.0f + (i % 5) * 0.25f) * wave)
+                                val p = Offset(cx + d * cos(rad).toFloat(), cy + d * sin(rad).toFloat())
+                                drawCircle(if (i % 4 == 0) Nx.Ice else Color(0xFFC4B5FD), (2.2f - 1.6f * wave) * density, p, alpha = 0.9f * (1f - wave))
+                            }
+                            // Light orbiting the ring while the emblem wakes.
+                            val orbit = win(ms, 1500f, 1900f) * (1f - win(ms, 3100f, 3400f))
+                            if (orbit > 0f) for (k in 0 until 3) {
+                                val a = Math.toRadians((ms / 6f + k * 120f).toDouble())
+                                val p = Offset(cx + r * 0.88f * cos(a).toFloat(), cy + r * 0.88f * sin(a).toFloat())
+                                drawCircle(Brush.radialGradient(listOf(Nx.Ice, Color.Transparent), p, 9f * density), 9f * density, p, alpha = orbit)
+                                drawCircle(Color.White, 1.6f * density, p, alpha = orbit)
+                            }
+                            // Pool of light under the emblem.
+                            val floor = win(ms, 1600f, 2300f) * (1f - win(ms, 3200f, TOTAL))
+                            if (floor > 0f) scale(2.6f, 0.5f, Offset(cx, cy + r * 1.15f)) {
+                                drawCircle(Brush.radialGradient(listOf(Nx.Violet.copy(alpha = 0.5f), Color.Transparent), Offset(cx, cy + r * 1.15f), r * 0.55f), r * 0.55f, Offset(cx, cy + r * 1.15f), alpha = floor)
                             }
                             val ms2 = ms
                             nexoraEmblem(

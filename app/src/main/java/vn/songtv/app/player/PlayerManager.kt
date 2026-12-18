@@ -361,6 +361,26 @@ object PlayerManager {
         skippedOnce += s
     }
 
+    // ---------------- account sync ----------------
+
+    private var recordJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Like the YouTube app counts a view after a while: 30 s into a YouTube video or song, it is
+     * recorded on the signed-in Google account ("Đã xem trên NEXORA" playlist, see YouTubeAccount).
+     */
+    private fun recordWatch(item: Item) {
+        recordJob?.cancel()
+        val id = item.videoId ?: return
+        if (!isYouTube(item.url) || !Prefs.ytRecord) return
+        recordJob = scope.launch {
+            kotlinx.coroutines.delay(30_000)
+            if (current.value?.key != item.key) return@launch
+            val acc = runCatching { vn.songtv.app.App.youtubeAccount }.getOrNull() ?: return@launch
+            if (acc.signedIn) runCatching { acc.recordWatched(id) }
+        }
+    }
+
     // ---------------- loading ----------------
 
     private fun load(resumeAt: Long = 0, fresh: Boolean = false) {
@@ -369,6 +389,7 @@ object PlayerManager {
         val resumeFrom = if (resumeAt == 0L) Library.progress.value[item.key]?.takeIf { it.resumable }?.pos ?: 0L else resumeAt
         loadJob?.cancel()
         current.value = item
+        recordWatch(item)
         error.value = null
         loading.value = true
         segments.value = emptyList(); activeSegment.value = null; skippedOnce.clear()
@@ -542,19 +563,29 @@ object PlayerManager {
         val cur = current.value
         val i = if (cur == null) -1 else episodes.indexOfFirst { it.key == cur.key }
         if (i >= 0 && i + 1 < episodes.size && Prefs.autoplay) {
-            val nextEp = episodes[i + 1]
-            skippedToast.value = "Tập tiếp theo: ${nextEp.title}"
-            scope.launch {
-                // Like Stremio's binge group: stay on the add-on used for this episode.
-                val src = currentStream()?.source
-                val all = runCatching { vn.aio.core.data.Media.streams(nextEp) }.getOrDefault(emptyList())
-                    .filter { it.unsupported == null && !isYouTube(it.url) }
-                val s = all.firstOrNull { it.source == src } ?: all.firstOrNull()
-                if (s != null) playStream(nextEp, s) else skippedToast.value = "Không tìm thấy nguồn cho tập tiếp theo"
-            }
+            playEpisode(episodes[i + 1])
             return
         }
         next()
+    }
+
+    /** Episodes after the one playing (the player's "Tiếp theo" row for series). */
+    fun upNextEpisodes(): List<Item> {
+        val cur = current.value ?: return emptyList()
+        val i = episodes.indexOfFirst { it.key == cur.key }
+        return if (i < 0) emptyList() else episodes.drop(i + 1).take(20)
+    }
+
+    /** Play [ep] of the current series, staying on the add-on used for this one (Stremio's binge group). */
+    fun playEpisode(ep: Item) {
+        skippedToast.value = "Tập tiếp theo: ${ep.title}"
+        scope.launch {
+            val src = currentStream()?.source
+            val all = runCatching { vn.aio.core.data.Media.streams(ep) }.getOrDefault(emptyList())
+                .filter { it.unsupported == null && !isYouTube(it.url) }
+            val s = all.firstOrNull { it.source == src } ?: all.firstOrNull()
+            if (s != null) playStream(ep, s) else skippedToast.value = "Không tìm thấy nguồn cho tập này"
+        }
     }
 
     private fun autoplayNext() {

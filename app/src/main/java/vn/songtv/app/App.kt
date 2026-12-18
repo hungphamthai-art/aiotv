@@ -57,6 +57,12 @@ class App : Application(), SingletonImageLoader.Factory {
         Prefs.init(this)
         vn.aio.core.designsystem.Motion.level = effectivePerfMode()
         Library.init(java.io.File(filesDir, "library"))
+        // 2.2.0, asked by the owner: YouTube suggestions come from the Google account, so what was
+        // watched on YouTube inside the app is cleared once (films and the Google account untouched).
+        if (!Prefs.ytLocalCleared) Thread({
+            kotlinx.coroutines.runBlocking { Library.ready.await() }
+            Library.clearYouTubeHistory(); Prefs.ytLocalCleared = true
+        }, "yt-history-reset").start()
         // P6/P8: provider sessions live in the Android-Keystore-encrypted store; no AIO TV account.
         accounts = vn.aio.core.data.Accounts(vn.aio.core.storage.SecureStore.create(this))
         stremio = vn.aio.provider.stremio.StremioProvider(Net.client, vn.aio.core.storage.JsonFileStore(java.io.File(filesDir, "stremio")), accounts)

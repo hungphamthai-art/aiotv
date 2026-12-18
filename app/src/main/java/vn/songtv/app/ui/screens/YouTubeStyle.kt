@@ -5,6 +5,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,10 +66,27 @@ import vn.songtv.app.ui.Nav
 @Composable
 fun YouTubeRows(rows: List<DataRow>, progressRowTitle: String?) {
     val progress by Library.progress.collectAsState()
-    CompositionLocalProvider(LocalBringIntoViewSpec provides rememberPivot(40.dp)) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            itemsIndexed(rows, key = { _, r -> r.id + "|" + r.title }) { _, row ->
-                Column {
+    // Same fix as the film rows: the column never scrolls by itself on focus (the default fired for
+    // the row AND the card, so rows overshot and bounced); one explicit scroll puts the focused row
+    // at the top instead. Moving left / right inside a row never moves the column.
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    var focusedRow by remember { androidx.compose.runtime.mutableIntStateOf(-1) }
+    val leadPx = with(LocalDensity.current) { 8.dp.toPx() }
+    androidx.compose.runtime.LaunchedEffect(listState) {
+        androidx.compose.runtime.snapshotFlow { focusedRow }.collect { i ->
+            if (i < 0) return@collect
+            val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == i }
+            if (info == null) listState.scrollToItem(i)
+            else {
+                val d = info.offset - leadPx
+                if (kotlin.math.abs(d) > 1f) listState.animateScrollBy(d, tween(220, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+            }
+        }
+    }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides NoScroll) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = 8.dp, bottom = 320.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            itemsIndexed(rows, key = { _, r -> r.id + "|" + r.title }) { ri, row ->
+                Column(Modifier.onFocusChanged { if (it.hasFocus) focusedRow = ri }) {
                     Text(row.title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 20.sp),
                         color = C.Text, modifier = Modifier.padding(start = 48.dp, bottom = 10.dp))
                     CompositionLocalProvider(LocalBringIntoViewSpec provides rememberPivot(48.dp)) {
@@ -86,12 +105,12 @@ fun YouTubeRows(rows: List<DataRow>, progressRowTitle: String?) {
 }
 
 @Composable
-private fun YtCard(item: Item, progress: Float, onClick: () -> Unit, onLong: () -> Unit) {
+internal fun YtCard(item: Item, progress: Float, onClick: () -> Unit, onLong: () -> Unit, modifier: Modifier = Modifier) {
     val focused = remember { mutableStateOf(false) }
     val scale = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
     val ring = with(LocalDensity.current) { 3.dp.toPx() }
-    Column(Modifier.width(296.dp)) {
+    Column(modifier.width(296.dp)) {
         Surface(
             onClick = onClick, onLongClick = onLong,
             modifier = Modifier.size(296.dp, 166.dp)

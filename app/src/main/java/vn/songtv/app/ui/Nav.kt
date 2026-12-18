@@ -15,7 +15,7 @@ enum class Mode(val key: String, val home: Screen, val tabs: List<Pair<Screen, S
         Screen.Anime to "Anime", Screen.TV to "Truyền hình", Screen.Explore to "Khám phá", Screen.Library to "Danh sách",
     )),
     YOUTUBE("youtube", Screen.YouTube, listOf(
-        Screen.YouTube to "Trang chủ", Screen.Music to "Âm nhạc", Screen.Subs to "Kênh đăng ký", Screen.Library to "Thư viện",
+        Screen.YouTube to "Trang chủ", Screen.Shorts to "Shorts", Screen.Music to "Âm nhạc", Screen.Subs to "Kênh đăng ký", Screen.Library to "Thư viện",
     )),
     LIVE("live", Screen.TV, listOf(Screen.TV to "Kênh trực tiếp", Screen.IptvSetup to "Danh sách kênh"));
 
@@ -49,6 +49,8 @@ sealed interface Screen {
     data object Accounts : Screen
     data object Video : Screen
     data object NowPlaying : Screen
+    /** TikTok-style vertical feed of YouTube Shorts. */
+    data object Shorts : Screen
 
     val isTab get() = this is Search || this is Home || this is Movies || this is Series || this is TV ||
         this is Anime || this is Music || this is Subs || this is Library || this is Settings ||
@@ -56,7 +58,7 @@ sealed interface Screen {
     /** Screens drawn under a full-bleed hero, with the top bar floating over them. */
     val isHero get() = this is Home || this is Movies || this is Series || this is TV || this is Anime ||
         this is Detail
-    val isFullscreen get() = this is Video || this is NowPlaying
+    val isFullscreen get() = this is Video || this is NowPlaying || this is Shorts
 }
 
 object Nav {

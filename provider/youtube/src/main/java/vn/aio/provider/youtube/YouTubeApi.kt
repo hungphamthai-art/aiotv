@@ -59,8 +59,9 @@ object YouTubeApi {
         }
         val rows = mutableListOf<Row>()
         subs.await().takeIf { it.isNotEmpty() }?.let { rows += Row("Mới từ kênh bạn đăng ký", it, id = "youtube:subscriptions", source = "youtube") }
-        Library.history.value.filter { it.kind == Kind.VIDEO }.take(20).takeIf { it.isNotEmpty() }
-            ?.let { rows += Row("Xem lại", it, id = "youtube:again", source = "youtube") }
+        // From the Google account's own watch history (Takeout import), not plays inside the app.
+        Library.googleHistory.value.filter { it.kind == Kind.VIDEO }.take(30).takeIf { it.isNotEmpty() }
+            ?.let { rows += Row("Xem lại từ YouTube", it, id = "youtube:again", source = "youtube") }
         rows += kiosks.awaitAll().filter { it.items.isNotEmpty() }
         rows
     }
@@ -73,9 +74,11 @@ object YouTubeApi {
      * videos watched here. "Dành cho bạn" blends what YouTube lists next to several of them;
      * then one "because you liked / watched" row for the newest of each.
      */
-    suspend fun forYouVideos(liked: List<Item>): List<Row> = coroutineScope {
+    suspend fun forYouVideos(liked: List<Item>, watchedHere: List<Item> = emptyList()): List<Row> = coroutineScope {
         Library.ready.await()
-        val watched = Library.history.value.filter { it.kind == Kind.VIDEO && !it.isLive }.distinctBy { it.key }
+        // Account signals only: Google watch history (recent + most watched) and liked videos.
+        val gh = (watchedHere + Library.googleHistory.value).filter { it.kind == Kind.VIDEO }.distinctBy { it.key }
+        val watched = (gh.take(12) + gh.sortedByDescending { it.count }.take(12)).distinctBy { it.key }
         val likedKeys = liked.map { it.key }.toSet()
         val seeds = Recommender.seeds(liked.take(20), watched.take(20), 7)
         if (seeds.isEmpty()) return@coroutineScope emptyList()
@@ -83,7 +86,7 @@ object YouTubeApi {
         val lists = seeds.map { (seed, w) ->
             async { gate.acquire(); try { Triple(seed, w, runCatching { related(seed.url) }.getOrDefault(emptyList())) } finally { gate.release() } }
         }.awaitAll()
-        val exclude = (liked + watched.take(200)).map { it.key }.toSet()
+        val exclude = (liked + gh.take(500)).map { it.key }.toSet()
         val favs = Library.channels.value.map { it.url.substringAfterLast('/') }.toSet()
         val rows = mutableListOf<Row>()
         Recommender.blend(lists.map { Recommender.Seeded(it.third, it.second) }, exclude, favs, limit = 48)
@@ -125,7 +128,7 @@ object YouTubeApi {
     /** "Vì bạn đã xem …" for the watched videos number [from] until [until] (most recent first). */
     suspend fun becauseYouWatched(from: Int, until: Int): List<Row> = coroutineScope {
         Library.ready.await()
-        Library.history.value.filter { it.kind == Kind.VIDEO && !it.isLive }.distinctBy { it.key }
+        Library.googleHistory.value.filter { it.kind == Kind.VIDEO }
             .drop(from).take(until - from).map { v ->
                 async {
                     runCatching {
@@ -176,11 +179,13 @@ object YouTubeApi {
      * the viewer liked on their Google account and songs played here; then a radio per favourite,
      * their liked songs, replays. Then the general shelves.
      */
-    suspend fun musicHome(liked: List<Item> = emptyList()): List<Row> = coroutineScope {
+    suspend fun musicHome(liked: List<Item> = emptyList(), watchedHere: List<Item> = emptyList()): List<Row> = coroutineScope {
         Library.ready.await()
-        val recent = Library.history.value.filter { it.kind == Kind.SONG }.distinctBy { it.key }
-        val favSongs = Library.favorites.value.filter { it.kind == Kind.SONG }
-        val seeds = Recommender.seeds(liked.take(20) + favSongs.take(10), recent.take(20), 6)
+        // Account signals only: songs in the Google watch history (YouTube Music plays and music
+        // videos watched on YouTube) and songs liked on the account.
+        val recent = (watchedHere + Library.googleHistory.value).filter { it.kind == Kind.SONG }.distinctBy { it.key }
+        val top = recent.filter { it.count >= 2 }.sortedByDescending { it.count }
+        val seeds = Recommender.seeds(liked.take(15) + top.take(10), recent.take(15), 7)
         val gate = kotlinx.coroutines.sync.Semaphore(3)
         val radios = seeds.map { (seed, w) ->
             async { gate.acquire(); try { Triple(seed, w, runCatching { mix(seed).drop(1).take(40) }.getOrDefault(emptyList())) } finally { gate.release() } }
@@ -198,18 +203,59 @@ object YouTubeApi {
         val known = (recent.take(30) + liked).map { it.key }.toSet()
         Recommender.blend(r.map { Recommender.Seeded(it.third, it.second) }, exclude = known, limit = 50, perChannel = 3, skipShorts = false)
             .takeIf { it.size >= 6 }?.let { rows += Row("Mix dành cho bạn", it, big = true, id = "ytmusic:foryou", source = "ytmusic") }
-        if (recent.isNotEmpty()) rows += Row("Nghe lại", recent.take(20), id = "ytmusic:again", source = "ytmusic")
+        if (top.size >= 4) rows += Row("Bạn nghe nhiều nhất", top.take(30), id = "ytmusic:top", source = "ytmusic")
+        if (recent.isNotEmpty()) rows += Row("Nghe lại gần đây", recent.take(30), id = "ytmusic:again", source = "ytmusic")
         r.filter { it.third.size >= 6 }.take(3).forEach { (s, _, l) ->
             rows += Row("Radio từ \"${s.title.take(36)}\"", l, id = "ytmusic:radio:${s.key}", source = "ytmusic")
         }
         liked.takeIf { it.isNotEmpty() }?.let { rows += Row("Bài hát đã thích trên YouTube", it, id = "ytmusic:liked", source = "ytmusic") }
-        favSongs.takeIf { it.isNotEmpty() }?.let { rows += Row("Bài hát đã thích", it, id = "ytmusic:fav", source = "ytmusic") }
+        // Artists the viewer plays most: one row of their latest songs each comes from "Radio".
+        recent.groupBy { it.author }.filterKeys { it.isNotBlank() }.entries.sortedByDescending { e -> e.value.sumOf { it.count } }
+            .take(12).mapNotNull { e -> e.value.first().authorUrl?.let { u -> Item(u, e.key, kind = Kind.ARTIST, thumb = e.value.first().thumb) } }
+            .takeIf { it.size >= 4 }?.let { rows += Row("Nghệ sĩ bạn nghe nhiều", it, id = "ytmusic:artists", source = "ytmusic") }
         // Honest labels: these rows are search results, not editorial charts (P0 fix).
         newReleases.await().takeIf { it.isNotEmpty() }?.let { rows += Row("Từ tìm kiếm: nhạc mới", it) }
         trending.await().takeIf { it.isNotEmpty() }?.let { rows += Row("Thịnh hành", it) }
         charts.await().takeIf { it.isNotEmpty() }?.let { rows += Row("Từ tìm kiếm: playlist top hits", it) }
-        Library.playlists.value.takeIf { it.isNotEmpty() }?.let { rows += Row("Playlist đã lưu", it) }
         rows
+    }
+
+    // ---------- Shorts ----------
+
+    private fun isShort(i: InfoItem): Boolean = i is org.schabi.newpipe.extractor.stream.StreamInfoItem &&
+        (i.isShortFormContent || i.url.contains("/shorts/") || i.duration in 1..60)
+
+    /**
+     * A Shorts feed: the Shorts tabs of channels the account subscribes to, plus Shorts found for
+     * what the viewer watches (account history channels / topics), interleaved so sources alternate.
+     */
+    suspend fun shorts(topics: List<String>): List<Item> = coroutineScope {
+        Library.ready.await()
+        val gate = kotlinx.coroutines.sync.Semaphore(4)
+        val fromChannels = Library.channels.value.filter { it.kind == Kind.CHANNEL }.shuffled().take(10).map { ch ->
+            async(Dispatchers.IO) {
+                gate.acquire()
+                try { runCatching {
+                    val info = ChannelInfo.getInfo(yt, ch.url)
+                    val tab = info.tabs.firstOrNull { ChannelTabs.SHORTS in it.contentFilters } ?: return@runCatching emptyList()
+                    ChannelTabInfo.getInfo(yt, tab).relatedItems.take(8).mapNotNull { Item.from(it) }
+                }.getOrDefault(emptyList()) } finally { gate.release() }
+            }
+        }
+        val fromSearch = (topics + "shorts việt nam" + "#shorts trending").distinct().take(6).map { q ->
+            async(Dispatchers.IO) {
+                gate.acquire()
+                try { runCatching {
+                    SearchInfo.getInfo(yt, yt.searchQHFactory.fromQuery("$q #shorts", listOf(Q.VIDEOS), "")).relatedItems
+                        .filter(::isShort).mapNotNull { Item.from(it) }
+                }.getOrDefault(emptyList()) } finally { gate.release() }
+            }
+        }
+        val lists = (fromChannels + fromSearch).awaitAll().filter { it.isNotEmpty() }.map { it.shuffled() }
+        val out = LinkedHashMap<String, Item>()
+        var i = 0
+        while (out.size < 80 && lists.any { i < it.size }) { for (l in lists) l.getOrNull(i)?.let { out.putIfAbsent(it.key, it) }; i++ }
+        out.values.toList()
     }
 
     // ---------- search ----------

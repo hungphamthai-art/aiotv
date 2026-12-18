@@ -217,12 +217,31 @@ private fun AppContent(onExit: () -> Unit) {
     val top = Nav.top
     BackHandler(enabled = Nav.menuFor.value == null) { if (!Nav.back()) onExit() }
 
+    // Gateway ⇄ area: the chosen world zooms in (and back out) instead of a hard cut.
+    val atHub = top == Screen.Hub
+    AnimatedContent(
+        targetState = atHub,
+        transitionSpec = {
+            val ease = androidx.compose.animation.core.FastOutSlowInEasing
+            if (targetState) (fadeIn(androidx.compose.animation.core.tween(380)) + androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(420, easing = ease), initialScale = 0.94f)) togetherWith
+                (fadeOut(androidx.compose.animation.core.tween(260)) + androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(320, easing = ease), targetScale = 1.06f))
+            else (fadeIn(androidx.compose.animation.core.tween(420, 80)) + androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(480, easing = ease), initialScale = 1.08f)) togetherWith
+                (fadeOut(androidx.compose.animation.core.tween(280)) + androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(380, easing = ease), targetScale = 0.92f))
+        },
+        label = "gateway",
+    ) { hub -> if (hub) vn.songtv.app.ui.screens.HubScreen() else AreaContent() }
+}
+
+@UnstableApi
+@androidx.compose.runtime.Composable
+private fun AreaContent() {
+    val top = Nav.top
+    if (top == Screen.Hub) return
     Box(Modifier.fillMaxSize()) {
-        if (top == Screen.Hub) {
-            vn.songtv.app.ui.screens.HubScreen()
-        } else if (top.isFullscreen) {
+        if (top.isFullscreen) {
             when (top) {
                 Screen.Video -> VideoScreen()
+                Screen.Shorts -> vn.songtv.app.ui.screens.ShortsScreen()
                 else -> NowPlayingScreen()
             }
         } else {
@@ -230,7 +249,12 @@ private fun AppContent(onExit: () -> Unit) {
             Box(Modifier.fillMaxSize().padding(top = if (top.isHero) 0.dp else 76.dp)) {
                 AnimatedContent(
                     targetState = top,
-                    transitionSpec = { fadeIn(androidx.compose.animation.core.tween(220)) togetherWith fadeOut(androidx.compose.animation.core.tween(160)) },
+                    // Screens cross-fade with a short rise (12 dp) — smooth, cheap on TV boxes.
+                    transitionSpec = {
+                        val ease = androidx.compose.animation.core.FastOutSlowInEasing
+                        (fadeIn(androidx.compose.animation.core.tween(280, 40, ease)) + androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(320, easing = ease)) { it / 45 }) togetherWith
+                            fadeOut(androidx.compose.animation.core.tween(160))
+                    },
                     label = "screen",
                 ) { s ->
                     when (s) {

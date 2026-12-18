@@ -67,7 +67,8 @@ class YouTubeProvider(private val account: YouTubeAccount? = null) : MediaProvid
             }
             val likedAll = acc?.let { a -> runCatching { a.likedVideos() }.getOrNull() }.orEmpty()
             val lists = async { acc?.let { a -> runCatching { a.playlists() }.getOrNull() } }
-            val personal = async { runCatching { YouTubeApi.forYouVideos(likedAll) }.getOrDefault(emptyList()) }
+            val here = acc?.let { a -> runCatching { a.watchedHere() }.getOrNull() }.orEmpty()
+            val personal = async { runCatching { YouTubeApi.forYouVideos(likedAll, here) }.getOrDefault(emptyList()) }
             val home = async { yt { YouTubeApi.videoHome(includeLive = false) } }
             val p = personal.await(); val h = home.await()
             val subs = h.filter { it.id == "youtube:subscriptions" }; val again = h.filter { it.id == "youtube:again" }
@@ -81,6 +82,15 @@ class YouTubeProvider(private val account: YouTubeAccount? = null) : MediaProvid
         // Live TV area: YouTube live streams (IPTV rows come from the IPTV provider).
         Section.LIVE_TV -> listOf(Row("YouTube đang phát trực tiếp", yt { YouTubeApi.kiosk("live") }, id = "youtube:live", source = id))
         Section.SUBSCRIPTIONS -> listOf(Row("Kênh đăng ký", yt { YouTubeApi.subscriptionFeed(90) }, id = "youtube:subscriptions", source = id))
+        Section.SHORTS -> {
+            // Topics from the account: channels watched most in the Google history and liked videos.
+            val acc = account?.takeIf { it.signedIn }
+            val liked = acc?.let { a -> runCatching { a.likedVideos() }.getOrNull() }.orEmpty()
+            val topics = (Library.googleHistory.value.filter { it.kind == Kind.VIDEO } + liked)
+                .groupingBy { it.author }.eachCount().filterKeys { it.isNotBlank() }
+                .entries.sortedByDescending { it.value }.take(4).map { it.key }
+            listOf(Row("Shorts", yt { YouTubeApi.shorts(topics) }, id = "youtube:shorts", source = id))
+        }
         else -> emptyList()
     }
 
@@ -126,8 +136,10 @@ class YouTubeMusicProvider(private val account: YouTubeAccount? = null) : MediaP
     override suspend fun rows(section: Section, page: Int): List<Row> = when (section) {
         Section.MUSIC -> when (page) {
             0 -> {
-                val liked = account?.takeIf { it.signedIn }?.let { a -> runCatching { a.likedMusic() }.getOrNull() }.orEmpty()
-                yt { YouTubeApi.musicHome(liked) }.map { it.copy(source = id, id = if (it.id == it.title) "ytmusic:${it.title}" else it.id) }
+                val acc = account?.takeIf { it.signedIn }
+                val liked = acc?.let { a -> runCatching { a.likedMusic() }.getOrNull() }.orEmpty()
+                val here = acc?.let { a -> runCatching { a.watchedHere() }.getOrNull() }.orEmpty()
+                yt { YouTubeApi.musicHome(liked, here) }.map { it.copy(source = id, id = if (it.id == it.title) "ytmusic:${it.title}" else it.id) }
             }
             1 -> YouTubeApi.explore(musicTopics1, Q.MUSIC_PLAYLISTS, music = true)
             2 -> YouTubeApi.explore(musicTopics2, Q.MUSIC_PLAYLISTS, music = true)

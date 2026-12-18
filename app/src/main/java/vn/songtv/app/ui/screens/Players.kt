@@ -84,6 +84,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
@@ -127,6 +131,8 @@ fun VideoScreen() {
     val resize by PlayerManager.resizeMode.collectAsState()
     var controls by remember { mutableStateOf(false) }
     var panel by remember { mutableStateOf(false) }
+    /** Panel opened with Up: focus lands on the "Tiếp theo" thumbnails instead of the buttons. */
+    var panelNext by remember { mutableStateOf(false) }
     /** "subs" = Phụ đề & âm thanh, "sources" = Nguồn phát, null = closed */
     var drawer by remember { mutableStateOf<String?>(null) }
     val subMsg by vn.songtv.app.player.Subs.message.collectAsState()
@@ -186,10 +192,12 @@ fun VideoScreen() {
             when (e.keyCode) {
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER ->
                     if (PlayerManager.activeSegment.value != null && !controls) { PlayerManager.skipActiveSegment(); true } else false
-                KeyEvent.KEYCODE_DPAD_DOWN -> if (!controls) { panel = true; true } else false
+                // Up = what's next (thumbnails, full titles); Down = actions. Works with or without the controls.
+                KeyEvent.KEYCODE_DPAD_UP -> { view.hideController(); panelNext = true; panel = true; true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> if (!controls) { panelNext = false; panel = true; true } else false
                 KeyEvent.KEYCODE_DPAD_LEFT -> if (!controls) { PlayerManager.exo.seekBack(); view.showController(); true } else false
                 KeyEvent.KEYCODE_DPAD_RIGHT -> if (!controls) { PlayerManager.exo.seekForward(); view.showController(); true } else false
-                KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> { panel = true; true }
+                KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> { panelNext = false; panel = true; true }
                 KeyEvent.KEYCODE_CAPTIONS -> { drawer = "subs"; true }
                 KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> if (controls) { view.hideController(); true } else false
                 KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_CHANNEL_UP -> { PlayerManager.next(); true }
@@ -227,8 +235,8 @@ fun VideoScreen() {
         AnimatedVisibility(controls && !panel, enter = fadeIn(), exit = fadeOut()) {
             Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))) {
                 Column(Modifier.padding(start = 48.dp, top = 32.dp, end = 48.dp, bottom = 48.dp)) {
-                    Text(item?.title ?: "", style = MaterialTheme.typography.headlineSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(listOfNotNull(item?.author, quality.ifBlank { null }, "▼ Thêm tuỳ chọn").joinToString("  •  "),
+                    Text(item?.title ?: "", style = MaterialTheme.typography.headlineSmall, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(listOfNotNull(item?.author, quality.ifBlank { null }, "▲ Tiếp theo   ▼ Tuỳ chọn").joinToString("  •  "),
                         style = MaterialTheme.typography.bodyMedium, color = Color(0xCCFFFFFF))
                 }
             }
@@ -263,7 +271,7 @@ fun VideoScreen() {
 
         // "More" panel: actions + up next
         AnimatedVisibility(panel, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
-            VideoPanel(item, PlayerManager.related(info), openDrawer = { d -> panel = false; drawer = d }) { panel = false }
+            VideoPanel(item, PlayerManager.related(info), panelNext, openDrawer = { d -> panel = false; drawer = d }) { panel = false }
         }
         if (drawer == "subs") AvPanel(0) { drawer = null }
         if (drawer == "audio") AvPanel(1) { drawer = null }
@@ -276,22 +284,54 @@ fun VideoScreen() {
 
 @UnstableApi
 @Composable
-private fun VideoPanel(item: Item?, related: List<Item>, openDrawer: (String) -> Unit, close: () -> Unit) {
+private fun VideoPanel(item: Item?, related: List<Item>, focusNext: Boolean, openDrawer: (String) -> Unit, close: () -> Unit) {
     val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { delay(120); runCatching { first.requestFocus() } }
+    val nextFocus = remember { FocusRequester() }
+    // YouTube: what YouTube lists next. Films: the next episodes of the series.
+    val episodes = remember(item) { if (related.isEmpty()) PlayerManager.upNextEpisodes() else emptyList() }
+    val upNext = related.ifEmpty { episodes }
+    LaunchedEffect(focusNext) {
+        delay(120)
+        runCatching { if (focusNext && upNext.isNotEmpty()) nextFocus.requestFocus() else first.requestFocus() }
+    }
     val favs by Library.favorites.collectAsState()
     val chans by Library.channels.collectAsState()
     val fav = item != null && favs.any { it.key == item.key }
     val following = item?.authorUrl != null && chans.any { it.url == item.authorUrl }
     Column(
-        Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.25f to Color(0xE60B0B0F), 1f to C.Bg))
-            .padding(top = 60.dp)
+        Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.18f to Color(0xE608090D), 1f to C.Bg))
+            .padding(top = 44.dp)
     ) {
+        // Full title (up to three lines), then channel and stats.
         Column(Modifier.padding(start = 48.dp, end = 48.dp)) {
-            Text(item?.title ?: "", style = MaterialTheme.typography.headlineSmall, color = C.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(item?.title ?: "", style = MaterialTheme.typography.headlineSmall.copy(lineHeight = 30.sp), color = C.Text, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(4.dp))
             Text(item?.subtitle() ?: "", style = MaterialTheme.typography.bodyMedium, color = C.Text2, maxLines = 1)
-            Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        }
+        Spacer(Modifier.height(14.dp))
+        // Up next: big thumbnails with full titles, first so Up lands here.
+        if (upNext.isNotEmpty()) {
+            Text(if (related.isNotEmpty()) "Tiếp theo" else "Tập tiếp theo", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = C.Text, modifier = Modifier.padding(start = 48.dp, bottom = 8.dp))
+            CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rememberPivot(48.dp)) {
+                androidx.compose.foundation.lazy.LazyRow(
+                    Modifier.focusRestorer(nextFocus),
+                    contentPadding = PaddingValues(horizontal = 48.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    items(upNext.size, key = { i -> upNext[i].url + i }) { i ->
+                        val it = upNext[i]
+                        YtCard(it, -1f, {
+                            close()
+                            if (related.isNotEmpty()) PlayerManager.playOne(it, audio = false) else PlayerManager.playEpisode(it)
+                        }, { Nav.menuFor.value = it }, if (i == 0) Modifier.focusRequester(nextFocus) else Modifier)
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        Column(Modifier.padding(start = 48.dp, end = 48.dp, bottom = 22.dp)) {
+            Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Pill(if (fav) "Đã thích" else "Thích", { item?.let { Library.toggleFavorite(it) } }, Modifier.focusRequester(first),
                     icon = if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, selected = fav)
                 Pill("Chỉ nghe", { PlayerManager.setAudioOnly(true); close(); Nav.go(Screen.NowPlaying) }, icon = Icons.Rounded.Headphones)
@@ -321,11 +361,6 @@ private fun VideoPanel(item: Item?, related: List<Item>, openDrawer: (String) ->
             Spacer(Modifier.height(10.dp))
             PlayerOptionsRow(openDrawer)
         }
-        Spacer(Modifier.height(18.dp))
-        if (related.isNotEmpty()) ItemRow(DataRow("Tiếp theo", related), onOpen = { it, _, _ ->
-            close(); PlayerManager.playOne(it, audio = false)
-        }, onLong = { Nav.menuFor.value = it })
-        else Spacer(Modifier.height(24.dp))
     }
 }
 
@@ -342,7 +377,8 @@ private fun PlayerOptionsRow(openDrawer: (String) -> Unit) {
     val subs = remember(tick) { PlayerManager.tracks(S) }
     val curA = remember(tick) { PlayerManager.selectedTrack(T) }
     val curS = remember(tick) { PlayerManager.selectedTrack(S) }
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    // Scrolls sideways instead of squeezing: the last buttons were crushed to a dot ("Bình luận").
+    Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         val sel by vn.songtv.app.player.Subs.selected.collectAsState()
         Pill("Phụ đề: ${sel.let { if (it is vn.songtv.app.player.SubChoice.Off) "tắt" else vn.songtv.app.player.Lang.name(it.lang) }}",
             { openDrawer("subs") }, icon = Icons.Rounded.Subtitles)

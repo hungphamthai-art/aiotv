@@ -252,6 +252,13 @@ fun SettingsScreen() {
         item { Section("Âm nhạc") }
         item { Setting("Lời bài hát", onOff(Prefs.lyricsOn)) { Prefs.lyricsOn = !Prefs.lyricsOn } }
         item { Section("Khác") }
+        item { Setting("Ghi video đã xem lên tài khoản Google", onOff(Prefs.ytRecord), "Xem quá 30 giây thì video được thêm vào playlist riêng tư \"Đã xem trên NEXORA\" trên tài khoản (Google không cho ứng dụng khác ghi vào lịch sử xem thật). Gợi ý YouTube dùng cả danh sách này.") { Prefs.ytRecord = !Prefs.ytRecord } }
+        item {
+            var done by remember { mutableStateOf(false) }
+            Setting("Xoá lịch sử YouTube trong app", if (done) "Đã xoá" else "Xoá", "Chỉ xoá video / bài nhạc đã xem trên TV này (cả điểm xem dở). Không đụng tới lịch sử trên tài khoản Google, không xoá lịch sử phim.") {
+                vn.aio.core.data.Library.clearYouTubeHistory(); Cache.invalidate(); done = true
+            }
+        }
         item {
             val cs = listOf("VN", "US", "KR", "JP", "GB")
             Setting("Quốc gia nội dung", Prefs.country, "Đổi nội dung thịnh hành. Khởi động lại app để áp dụng.") {

@@ -289,7 +289,7 @@ private fun HeroTrailer(hero: HeroState): Boolean {
 
 /** Column does not scroll by itself on focus; HeroBrowse scrolls it explicitly. */
 @OptIn(ExperimentalFoundationApi::class)
-private object NoScroll : androidx.compose.foundation.gestures.BringIntoViewSpec {
+internal object NoScroll : androidx.compose.foundation.gestures.BringIntoViewSpec {
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = 0f
 }
 

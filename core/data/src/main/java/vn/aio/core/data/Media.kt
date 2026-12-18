@@ -47,7 +47,7 @@ object Media {
     /** Editorial order per section (Netflix-style Home). Unknown row ids keep their order after these. */
     internal val order: Map<Section, List<String>> = mapOf(
         Section.HOME to listOf(
-            LOCAL_CONTINUE, "cinemeta:movie:popular", "cinemeta:series:popular", "youtube:for-you",
+            LOCAL_CONTINUE, FOR_YOU_BECAUSE, "$FOR_YOU_GENRE:0", "cinemeta:movie:popular", "$FOR_YOU_GENRE:1", "cinemeta:series:popular", "youtube:for-you",
             "cinemeta:movie:new", "cinemeta:movie:action", "cinemeta:series:anime", "cinemeta:movie:top-rated",
             "youtube:subscriptions", "ytmusic:trending", LOCAL_MY_LIST,
         ),
@@ -60,6 +60,8 @@ object Media {
      */
     suspend fun section(section: Section, page: Int = 0): List<Row> = coroutineScope {
         Library.ready.await()
+        val personal = if (section == Section.HOME && page == 0)
+            async { runCatching { withTimeout(providerTimeoutMs) { forYouTitles() } }.getOrDefault(emptyList()) } else null
         val results = providers.value.map { p ->
             async {
                 p.id to runCatching { withTimeout(providerTimeoutMs) { p.rows(section, page) } }
@@ -67,7 +69,8 @@ object Media {
         }.awaitAll()
         val errs = results.mapNotNull { (id, r) -> r.exceptionOrNull()?.let { id to AppError.from(it) } }.toMap()
         if (page == 0) lastErrors.value = errs else lastErrors.value = lastErrors.value + errs
-        val rows = results.flatMap { it.second.getOrDefault(emptyList()) } + (if (page == 0) localRows(section) else emptyList())
+        val rows = results.flatMap { it.second.getOrDefault(emptyList()) } + (if (page == 0) localRows(section) else emptyList()) +
+            (personal?.await() ?: emptyList())
         val merged = arrange(section, rows.filter { it.items.isNotEmpty() })
         if (merged.isEmpty() && page == 0) errs.values.firstOrNull()?.let { throw it }
         merged
@@ -89,9 +92,6 @@ object Media {
         )
         Section.MOVIES -> listOf(Row("Danh sách của tôi", Library.watchlist.value.filter { it.kind == Kind.MOVIE }, id = LOCAL_MY_LIST, source = "local"))
         Section.SERIES -> listOf(Row("Danh sách của tôi", Library.watchlist.value.filter { it.kind == Kind.SERIES }, id = LOCAL_MY_LIST, source = "local"))
-        Section.YOUTUBE -> listOf(
-            Row("Tiếp tục xem", Library.continueWatching().map { it.first }.filter { !it.isTitle && !it.isLive }, id = LOCAL_CONTINUE, source = "local"),
-        )
         else -> emptyList()
     }
 
@@ -174,6 +174,53 @@ object Media {
         try { block() } catch (e: Throwable) { throw AppError.from(e) }
 
     const val LOCAL_CONTINUE = "local:continue"
+    const val FOR_YOU_BECAUSE = "local:foryou:because"
+    const val FOR_YOU_GENRE = "local:foryou:genre"
+
+    /**
+     * Film suggestions from what was watched (here and synced from Stremio): the viewer's favourite
+     * genres (recent titles count more) become rows of top titles in those genres, and the newest
+     * title gets "Vì bạn đã xem …" (same kind, ranked by shared genres). Watched titles are left out.
+     */
+    suspend fun forYouTitles(): List<Row> = coroutineScope {
+        val watched = Library.history.value.filter { it.isTitle }.distinctBy { titleKey(it) }.take(24)
+        if (watched.isEmpty()) return@coroutineScope emptyList()
+        val rich = watched.take(10).map { async { runCatching { enrich(it) }.getOrDefault(it) } }.awaitAll() + watched.drop(10)
+        val seen = Library.history.value.filter { it.isTitle }.map { titleKey(it) }.toSet()
+        val score = HashMap<String, Double>()
+        rich.forEachIndexed { i, t -> genresOf(t).forEach { g -> score[g] = (score[g] ?: 0.0) + 1.0 / (1 + i * 0.15) } }
+        val kindOf = rich.groupingBy { it.kind }.eachCount()
+        val mainKind = if ((kindOf[Kind.SERIES] ?: 0) > (kindOf[Kind.MOVIE] ?: 0)) Kind.SERIES else Kind.MOVIE
+        val topGenres = score.entries.sortedByDescending { it.value }.map { it.key }.take(2)
+        val rows = ArrayList<Row>()
+        val genreRows = topGenres.mapIndexed { i, g ->
+            async {
+                val kind = if (i == 0) mainKind else if (mainKind == Kind.MOVIE) Kind.SERIES else Kind.MOVIE
+                val list = runCatching { catalogPage(vn.aio.core.model.CatalogQuery(kind, "top", g), 0) }.getOrDefault(emptyList())
+                    .filter { titleKey(it) !in seen }
+                val label = genres(kind).firstOrNull { it.first == g }?.second ?: g
+                Row("${if (kind == Kind.SERIES) "Phim bộ" else "Phim"} $label bạn có thể thích", list, id = "$FOR_YOU_GENRE:$i", source = "local")
+            }
+        }
+        val last = rich.firstOrNull { genresOf(it).isNotEmpty() }
+        val because = last?.let { t ->
+            async {
+                val g = genresOf(t)
+                val pool = runCatching { catalogPage(vn.aio.core.model.CatalogQuery(t.kind, "top", g.first()), 0) }.getOrDefault(emptyList()) +
+                    (g.getOrNull(1)?.let { runCatching { catalogPage(vn.aio.core.model.CatalogQuery(t.kind, "top", it), 0) }.getOrNull() } ?: emptyList())
+                val ranked = pool.filter { titleKey(it) !in seen }.distinctBy { titleKey(it) }
+                    .sortedByDescending { c -> genresOf(c).count { it in g } }
+                Row("Vì bạn đã xem \"${t.title.substringBefore(" - ").take(40)}\"", ranked.take(30), id = FOR_YOU_BECAUSE, source = "local")
+            }
+        }
+        because?.await()?.let { rows += it }
+        rows += genreRows.awaitAll()
+        rows.filter { it.items.size >= 5 }
+    }
+
+    /** A title's identity without the episode part (series: "cinemeta:series:tt1:2:5" → the series). */
+    private fun titleKey(i: Item) = Regex("""^(cinemeta:\w+:[^:]+)""").find(i.url)?.groupValues?.get(1) ?: i.key
+    private fun genresOf(i: Item) = i.genres?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
     const val LOCAL_MY_LIST = "local:my-list"
     const val LOCAL_HISTORY = "local:history"
 }

@@ -36,6 +36,12 @@ object Library {
     val channels = MutableStateFlow<List<Item>>(emptyList())
     val searches = MutableStateFlow<List<String>>(emptyList())
     val progress = MutableStateFlow<Map<String, Progress>>(emptyMap())
+    /**
+     * Watch history of the Google account (YouTube + YouTube Music), imported from Google Takeout,
+     * newest first; [Item.count] = times watched. YouTube recommendations use this, not what was
+     * played inside the app.
+     */
+    val googleHistory = MutableStateFlow<List<Item>>(emptyList())
 
     /** Result of the last migration (shown in Diagnostics). */
     @Volatile var migration: Migrator.Result? = null; private set
@@ -77,6 +83,7 @@ object Library {
             watchlist.value = load("watchlist")
             playlists.value = load("playlists")
             channels.value = load("channels")
+            googleHistory.value = load("google_history")
             searches.value = store.read("searches.json") { t ->
                 val a = JSONArray(t); List(a.length()) { a.getString(it) }
             } ?: emptyList()
@@ -115,6 +122,22 @@ object Library {
         update(history, "history") { (listOf(item) + history.value.filter { it.key != item.key }).take(400) }
 
     fun clearHistory() = update(history, "history") { emptyList() }
+
+    /** Deletes what was watched / played from YouTube inside this app (history and resume points). Films stay. */
+    fun clearYouTubeHistory() {
+        val yt = { i: Item -> i.url.contains("youtube.com/") || i.url.contains("youtu.be/") }
+        val gone = history.value.filter(yt).map { it.key }.toSet()
+        update(history, "history") { history.value.filterNot(yt) }
+        if (gone.isNotEmpty()) synchronized(lock) {
+            val map = progress.value - gone
+            progress.value = map
+            val o = JSONObject(); map.forEach { (k, v) -> o.put(k, JSONArray().put(v.pos).put(v.dur).put(v.at)) }
+            store.writeAsync("progress.json", o.toString())
+        }
+    }
+
+    /** Replaces the account history with a fresh Takeout import (it is the whole history each time). */
+    fun setGoogleHistory(items: List<Item>) = update(googleHistory, "google_history") { items.take(5000) }
 
     // ---- likes ----
     fun isFavorite(item: Item) = favorites.value.any { it.key == item.key }

@@ -190,6 +190,7 @@ fun AccountsScreen() {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 80.dp)) {
         item { ScreenTitle("Tài khoản & nguồn nội dung", "Chỉ lưu trên TV này, mã hoá bằng Android Keystore. NEXORA không có máy chủ riêng.") }
         item { YouTubeSection() }
+        item { GoogleHistorySection() }
         item { StremioSection() }
         item {
             ServerLogin("Jellyfin", "Máy chủ phim, nhạc của bạn. Ví dụ http://192.168.1.10:8096", App.jellyfin.auth!!, needServer = true) {
@@ -339,6 +340,70 @@ private fun QrCode(text: String, size: androidx.compose.ui.unit.Dp) {
  * YouTube (Google account) — official device sign-in: scan the QR with a phone (google.com/device),
  * type the code, approve. Needs the viewer's own Google OAuth client (built in, or entered here).
  */
+/**
+ * "Lịch sử xem từ Google": brings the account's YouTube / YouTube Music watch history over from a
+ * Google Takeout file sent from the phone (scan the QR). It drives the YouTube and Music suggestions.
+ */
+@Composable
+private fun GoogleHistorySection() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val st by vn.songtv.app.net.TakeoutReceiver.state.collectAsState()
+    val hist by vn.aio.core.data.Library.googleHistory.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    androidx.compose.runtime.DisposableEffect(open) {
+        if (open) vn.songtv.app.net.TakeoutReceiver.start(ctx.cacheDir)
+        onDispose { if (open) vn.songtv.app.net.TakeoutReceiver.stop() }
+    }
+    LaunchedEffect(st) {
+        val r = st as? vn.songtv.app.net.TakeoutReceiver.State.Received ?: return@LaunchedEffect
+        msg = "Đang đọc tệp…"
+        msg = runCatching {
+            val items = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { vn.aio.provider.youtube.Takeout.read(r.file) }
+            if (items.isEmpty()) error("Không thấy lịch sử xem trong tệp. Kiểm tra đã chọn \"lịch sử\" của YouTube khi xuất.")
+            vn.aio.core.data.Library.setGoogleHistory(items); r.file.delete(); Cache.invalidate()
+            "Đã nhập ${items.count { it.kind == vn.aio.core.model.Kind.VIDEO }} video và ${items.count { it.kind == vn.aio.core.model.Kind.SONG }} bài nhạc. Gợi ý YouTube và Âm nhạc đã cập nhật."
+        }.getOrElse { it.message ?: "Không đọc được tệp." }
+        open = false
+    }
+    Block("Lịch sử xem từ tài khoản Google",
+        "Google không cho ứng dụng khác đọc thẳng lịch sử xem YouTube, nên lấy qua Google Takeout: tải bản xuất trên điện thoại rồi gửi sang TV bằng mã QR. Chỉ lưu trên TV này; gợi ý YouTube và Âm nhạc dựa vào lịch sử này, video đã thích và kênh đăng ký của tài khoản.") {
+        Text(if (hist.isEmpty()) "Chưa nhập." else "Đã có ${hist.count { it.kind == vn.aio.core.model.Kind.VIDEO }} video, ${hist.count { it.kind == vn.aio.core.model.Kind.SONG }} bài nhạc từ tài khoản.",
+            style = MaterialTheme.typography.titleSmall, color = C.Text)
+        Spacer(Modifier.height(10.dp))
+        if (!open) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Pill(if (hist.isEmpty()) "Nhập lịch sử xem" else "Nhập lại (bản mới hơn)", { msg = null; open = true }, icon = Icons.Rounded.Sync, primary = hist.isEmpty())
+            if (hist.isNotEmpty()) Pill("Xoá lịch sử đã nhập", { vn.aio.core.data.Library.setGoogleHistory(emptyList()); Cache.invalidate(); msg = "Đã xoá (tài khoản Google không bị ảnh hưởng)." })
+        } else {
+            val url = when (val x = st) {
+                is vn.songtv.app.net.TakeoutReceiver.State.Waiting -> x.url
+                is vn.songtv.app.net.TakeoutReceiver.State.Receiving -> x.url
+                is vn.songtv.app.net.TakeoutReceiver.State.Failed -> x.url
+                else -> null
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (url != null) QrCode(url, 170.dp)
+                Spacer(Modifier.width(22.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("1. Điện thoại dùng chung Wi-Fi với TV, quét mã (hoặc mở ${url ?: "…"}).", style = MaterialTheme.typography.bodyMedium, color = C.Text2)
+                    Text("2. Làm theo hướng dẫn trên điện thoại: takeout.google.com → chỉ chọn YouTube và YouTube Music → lịch sử.", style = MaterialTheme.typography.bodyMedium, color = C.Text2)
+                    Text("3. Khi có tệp .zip, chọn tệp và bấm Gửi tới TV.", style = MaterialTheme.typography.bodyMedium, color = C.Text2)
+                    Spacer(Modifier.height(8.dp))
+                    Text(when (val x = st) {
+                        is vn.songtv.app.net.TakeoutReceiver.State.Receiving -> "Đang nhận… ${x.mb} MB"
+                        is vn.songtv.app.net.TakeoutReceiver.State.Failed -> x.message
+                        else -> "Đang chờ tệp từ điện thoại…"
+                    }, style = MaterialTheme.typography.titleSmall, color = C.Ice)
+                    Spacer(Modifier.height(8.dp))
+                    Pill("Huỷ", { open = false })
+                }
+            }
+        }
+        msg?.let { Spacer(Modifier.height(8.dp)); Text(it, style = MaterialTheme.typography.bodyMedium, color = C.Text2) }
+    }
+}
+
 @Composable
 private fun YouTubeSection() {
     val acc = App.youtubeAccount

@@ -60,6 +60,14 @@ object Prefs {
     var lastMode: String
         get() = tick.intValue.let { sp.getString("lastMode", "cinema") ?: "cinema" }
         set(v) { sp.edit().putString("lastMode", v).apply(); bump() }
+    /** Record videos watched here on the Google account ("Đã xem trên NEXORA" playlist). */
+    var ytRecord: Boolean
+        get() = tick.intValue.let { sp.getBoolean("ytRecord", true) }
+        set(v) { sp.edit().putBoolean("ytRecord", v).apply(); bump() }
+    /** One-time clean-up done (see App: YouTube history inside the app cleared in 2.2.0). */
+    var ytLocalCleared: Boolean
+        get() = sp.getBoolean("ytLocalCleared", false)
+        set(v) { sp.edit().putBoolean("ytLocalCleared", v).apply() }
     /** "Remember my choice": skip the Cinema / Play gateway and open the last area. */
     var skipGateway: Boolean
         get() = tick.intValue.let { sp.getBoolean("skipGateway", false) }
