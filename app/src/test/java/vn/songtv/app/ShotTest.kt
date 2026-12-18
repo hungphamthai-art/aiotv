@@ -48,7 +48,7 @@ class ShotTest {
         val dir = System.getProperty("shots")
         Assume.assumeTrue(!dir.isNullOrBlank())
         MainActivity.connectMediaSession = false
-        for (ms in listOf(250f, 700f, 1000f, 1300f, 1600f, 1900f, 2200f, 2500f)) {
+        for (ms in listOf(400f, 900f, 1300f, 1700f, 2100f, 2400f, 2700f, 3000f, 3250f, 3450f)) {
             MainActivity.introPreviewAt = ms
             val c = Robolectric.buildActivity(MainActivity::class.java).setup()
             repeat(10) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)) }

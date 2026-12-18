@@ -3,7 +3,6 @@ package vn.songtv.app.ui.screens
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,9 +17,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import vn.aio.core.data.Media
@@ -30,26 +36,31 @@ import vn.aio.core.designsystem.Nx
 import vn.aio.core.designsystem.nexoraEmblem
 import vn.aio.core.provider.Section
 import vn.songtv.app.ui.KeyHub
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.random.Random
 
-private const val TOTAL = 2700f
+private const val TOTAL = 3600f
 
-/** 0..1 progress of [t] (ms) through the window [a, b], eased. */
+/** 0..1 progress of [t] (ms) through [a, b], smoothstep-eased. */
 private fun win(t: Float, a: Float, b: Float): Float {
     val x = ((t - a) / (b - a)).coerceIn(0f, 1f)
     return x * x * (3 - 2 * x)
 }
 
-private class Mote(val x: Float, val y: Float, val r: Float, val speed: Float, val ice: Boolean, val a: Float)
+private class Mote(val x: Float, val y: Float, val r: Float, val speed: Float, val ice: Boolean, val a: Float, val drift: Float)
 
 /**
- * Cinematic intro (≈2.7 s, cold start only, no sound). Any key skips it.
- * 1 Darkness: black, a faint violet light stream, drifting energy motes.
- * 2 Awakening: the emblem rises from the dark (metal reveal), its ring is drawn, an arc of energy
- *   circles it, a light glint crosses the N.
- * 3 Brand reveal: NEXORA fades up under the emblem, a light band sweeps the letters.
- * 4 Transition: the emblem brightens, the camera pushes in, everything fades into the gateway.
- * Everything animates in the draw / layer phase from one clock: no recomposition per frame.
+ * Cinematic intro (3.6 s, cold start only, no sound; any key skips it, it can be turned off).
+ *  1 Darkness (0–0.9 s): black, mist bands and a violet light stream; energy motes drift up.
+ *  2 Sigil (0.4–1.8 s): twelve rune marks spiral in from the dark and lock into a circle.
+ *  3 Awakening (1.2–2.4 s): the crystal and metal N rise out of the dark, the ring is engraved,
+ *    an arc of energy circles it, a glint crosses the N, the ice star lights, a shockwave rolls out,
+ *    slow light rays turn behind the emblem.
+ *  4 Brand (2.3–3.3 s): NEXORA is written by light from left to right, then a light band sweeps it.
+ *  5 Transition (3.15–3.6 s): a soft flare, the camera pushes into the emblem, fade to the gateway.
+ * One clock drives everything in the draw / layer phase (no recomposition per frame); geometry is
+ * built once per size, so each frame only draws.
  */
 @Composable
 fun SplashScreen(onDone: () -> Unit = {}, previewAt: Float? = null) {
@@ -57,7 +68,7 @@ fun SplashScreen(onDone: () -> Unit = {}, previewAt: Float? = null) {
     val t = remember { Animatable(previewAt ?: 0f) }
     val motes = remember {
         val r = Random(7)
-        List(46) { Mote(r.nextFloat(), r.nextFloat(), 0.8f + r.nextFloat() * 1.8f, 0.04f + r.nextFloat() * 0.08f, r.nextFloat() < 0.3f, 0.25f + r.nextFloat() * 0.55f) }
+        List(64) { Mote(r.nextFloat(), r.nextFloat(), 0.7f + r.nextFloat() * 1.9f, 0.03f + r.nextFloat() * 0.09f, r.nextFloat() < 0.3f, 0.2f + r.nextFloat() * 0.6f, r.nextFloat() * 6.28f) }
     }
     if (previewAt == null) LaunchedEffect(Unit) {
         t.animateTo(TOTAL, tween(TOTAL.toInt(), easing = LinearEasing))
@@ -76,60 +87,107 @@ fun SplashScreen(onDone: () -> Unit = {}, previewAt: Float? = null) {
         onDispose { KeyHub.handler = null }
     }
 
-    Box(Modifier.fillMaxSize().background(C.Bg), contentAlignment = Alignment.Center) {
-        // Atmosphere: light stream + motes.
-        Canvas(Modifier.fillMaxSize()) {
-            val ms = t.value
-            val dark = 1f - win(ms, 2250f, TOTAL)
-            val light = win(ms, 0f, 700f) * dark
+    Box(
+        Modifier.fillMaxSize().background(C.Bg).drawWithCache {
             val w = size.width; val h = size.height
-            drawRect(Brush.radialGradient(listOf(Color(0xFF2A1A5C).copy(alpha = 0.42f * light), Color.Transparent), Offset(w * 0.5f, h * 0.46f), w * 0.55f))
-            val sx = w * (0.2f + 0.25f * ms / TOTAL)
-            drawRect(Brush.linearGradient(listOf(Color.Transparent, Nx.Violet.copy(alpha = 0.10f * light), Color.Transparent), Offset(sx - w * 0.25f, 0f), Offset(sx + w * 0.25f, h)))
-            val motesA = win(ms, 150f, 900f) * dark
-            for (m in motes) {
-                val y = ((m.y - ms / 1000f * m.speed) % 1f + 1f) % 1f
-                val c = if (m.ice) Nx.Ice else Color(0xFFA78BFA)
-                drawCircle(c.copy(alpha = m.a * motesA), m.r * density, Offset(m.x * w, y * h))
+            val haze = Brush.radialGradient(listOf(Color(0xFF2A1A5C), Color.Transparent), Offset(w * 0.5f, h * 0.44f), w * 0.55f)
+            val mistColors = listOf(Color.Transparent, Color(0xFF1C1534), Color.Transparent)
+            val ice = Nx.Ice; val lilac = Color(0xFFA78BFA)
+            onDrawBehind {
+                val ms = t.value
+                val dark = 1f - win(ms, 3250f, TOTAL)
+                val light = win(ms, 0f, 900f) * dark
+                drawRect(haze, alpha = 0.45f * light)
+                // Two slow mist bands crossing the frame.
+                for (i in 0..1) {
+                    val y = h * (0.28f + 0.42f * i) + (ms / TOTAL) * h * 0.06f * (if (i == 0) 1 else -1)
+                    drawRect(Brush.verticalGradient(mistColors, startY = y - h * 0.12f, endY = y + h * 0.12f), Offset(0f, y - h * 0.12f), androidx.compose.ui.geometry.Size(w, h * 0.24f), alpha = 0.55f * light)
+                }
+                val sx = w * (0.15f + 0.3f * ms / TOTAL)
+                drawRect(Brush.linearGradient(listOf(Color.Transparent, Nx.Violet.copy(alpha = 0.09f), Color.Transparent), Offset(sx - w * 0.25f, 0f), Offset(sx + w * 0.25f, h)), alpha = light)
+                val motesA = win(ms, 100f, 1000f) * dark
+                for (m in motes) {
+                    val y = ((m.y - ms / 1000f * m.speed) % 1f + 1f) % 1f
+                    val x = m.x * w + sin(ms / 900f + m.drift) * 6.dp.toPx()
+                    drawCircle(if (m.ice) ice else lilac, m.r * density, Offset(x, y * h), alpha = m.a * motesA)
+                }
             }
-        }
-        // Camera push on a full-screen layer, so the scaled emblem is never cut at its own bounds.
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        // Camera push on a full-screen layer, so nothing is cut at its own bounds.
         Box(Modifier.fillMaxSize().graphicsLayer {
-                val ms = t.value
-                val push = win(ms, 2150f, TOTAL)
-                scaleX = 1f + 0.55f * push * push; scaleY = scaleX
-                alpha = 1f - win(ms, 2350f, TOTAL)
-                // Per-draw alpha: no offscreen buffer, so the push-in is never clipped (and cheaper).
-                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-            }, contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Canvas(Modifier.size(190.dp).graphicsLayer {
-                val ms = t.value
-                val rise = win(ms, 350f, 1250f)
-                alpha = rise; translationY = (1f - rise) * 18.dp.toPx()
-                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                val s = 0.9f + 0.1f * rise; scaleX = s; scaleY = s
-            }) {
-                val ms = t.value
-                nexoraEmblem(
-                    glow = win(ms, 500f, 1300f) * (1f + 0.6f * win(ms, 2050f, 2400f)),
-                    reveal = win(ms, 450f, 1350f),
-                    sheen = if (ms in 1050f..1650f) (ms - 1050f) / 600f else -1f,
-                    ring = win(ms, 650f, 1350f),
-                    energy = if (ms in 600f..2300f) (ms - 600f) / 1100f else -1f,
-                    spark = win(ms, 1250f, 1550f),
+            val ms = t.value
+            val push = win(ms, 3150f, TOTAL)
+            scaleX = 1f + 0.6f * push * push; scaleY = scaleX
+            alpha = 1f - win(ms, 3300f, TOTAL)
+            compositingStrategy = CompositingStrategy.ModulateAlpha
+        }, contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    Modifier.size(190.dp).drawWithCache {
+                        val cx = size.width / 2; val cy = size.height / 2; val r = size.minDimension / 2
+                        val center = Offset(cx, cy)
+                        val ray = Path().apply { moveTo(cx, cy); lineTo(cx - r * 0.05f, cy - r * 2.6f); lineTo(cx + r * 0.05f, cy - r * 2.6f); close() }
+                        val rayBrush = Brush.radialGradient(listOf(Color(0x55A78BFA), Color.Transparent), center, r * 2.6f)
+                        val flare = Brush.radialGradient(listOf(Color.White, Nx.Violet.copy(alpha = 0.5f), Color.Transparent), center, r * 1.6f)
+                        val rune = Path().apply { moveTo(0f, -r * 0.07f); lineTo(r * 0.035f, 0f); lineTo(0f, r * 0.07f); lineTo(-r * 0.035f, 0f); close() }
+                        onDrawBehind {
+                            val ms = t.value
+                            // Light rays turning slowly behind the emblem.
+                            val rays = win(ms, 1700f, 2400f) * (1f - win(ms, 3200f, TOTAL))
+                            if (rays > 0f) rotate(ms / 40f, center) {
+                                for (i in 0 until 10) rotate(i * 36f, center) { drawPath(ray, rayBrush, alpha = rays * (if (i % 2 == 0) 0.9f else 0.5f)) }
+                            }
+                            // Sigil: rune marks spiral in and lock on the ring, then hand over to it.
+                            val gather = win(ms, 400f, 1550f)
+                            val runesA = win(ms, 400f, 900f) * (1f - win(ms, 1700f, 2100f))
+                            if (runesA > 0f) for (i in 0 until 12) {
+                                val ang = Math.toRadians((i * 30.0) + (1f - gather) * 160.0 - 90.0)
+                                val rr = r * (0.9f + 1.5f * (1f - gather))
+                                val p = Offset(cx + rr * cos(ang).toFloat(), cy + rr * sin(ang).toFloat())
+                                rotate((i * 30f) + (1f - gather) * 160f, p) {
+                                    translate(p.x, p.y) { drawPath(rune, if (i % 3 == 0) Nx.Ice else Nx.Silver, alpha = runesA) }
+                                }
+                            }
+                            // Shockwave when the emblem is complete.
+                            val wave = win(ms, 2050f, 2650f)
+                            if (wave in 0.001f..0.999f) {
+                                val wr = r * (0.95f + 2.2f * wave)
+                                drawCircle(Nx.Violet, wr, center, alpha = 0.55f * (1f - wave), style = Stroke((1.5f + 3.5f * (1f - wave)) * density))
+                                drawCircle(Nx.Ice, wr * 0.96f, center, alpha = 0.35f * (1f - wave), style = Stroke(1.2f * density))
+                            }
+                            val ms2 = ms
+                            nexoraEmblem(
+                                glow = win(ms2, 1300f, 2100f) * (1f + 0.7f * win(ms2, 3000f, 3350f)),
+                                reveal = win(ms2, 1200f, 2050f),
+                                sheen = if (ms2 in 1800f..2400f) (ms2 - 1800f) / 600f else -1f,
+                                ring = win(ms2, 1450f, 2100f),
+                                energy = if (ms2 in 1250f..3150f) (ms2 - 1250f) / 1250f else -1f,
+                                spark = win(ms2, 1950f, 2250f),
+                            )
+                            // Final flare before the push-in.
+                            val f = win(ms, 3050f, 3250f) * (1f - win(ms, 3250f, 3500f))
+                            if (f > 0f) drawCircle(flare, r * 1.6f, center, alpha = 0.55f * f)
+                        }
+                    }.graphicsLayer {
+                        val rise = win(t.value, 1150f, 2050f)
+                        translationY = (1f - rise) * 16.dp.toPx()
+                        val s = 0.92f + 0.08f * rise; scaleX = s; scaleY = s
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
+                    },
+                )
+                Spacer(Modifier.height(26.dp))
+                NexoraWordmark(
+                    40,
+                    Modifier.graphicsLayer {
+                        val a = win(t.value, 2300f, 2600f)
+                        alpha = a; translationY = (1f - win(t.value, 2300f, 2900f)) * 10.dp.toPx()
+                    },
+                    shine = { val ms = t.value; if (ms in 2800f..3350f) (ms - 2800f) / 550f else -1f },
+                    wipe = { win(t.value, 2300f, 2950f) },
                 )
             }
-            Spacer(Modifier.height(26.dp))
-            NexoraWordmark(
-                40,
-                Modifier.graphicsLayer {
-                    val a = win(t.value, 1350f, 1900f)
-                    alpha = a; translationY = (1f - a) * 14.dp.toPx()
-                },
-                shine = { val ms = t.value; if (ms in 1700f..2300f) (ms - 1700f) / 600f else -1f },
-            )
-        }
         }
     }
 }

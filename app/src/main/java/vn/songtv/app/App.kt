@@ -70,7 +70,7 @@ class App : Application(), SingletonImageLoader.Factory {
         // P2: every content source is registered here; the UI reaches them only through Media.
         // Music provider first, so songs/albums/artists are served by YouTube Music.
         Media.register(
-            vn.aio.provider.youtube.YouTubeMusicProvider(),
+            vn.aio.provider.youtube.YouTubeMusicProvider(youtubeAccount),
             vn.aio.provider.youtube.YouTubeProvider(youtubeAccount),
             vn.aio.provider.cinemeta.CinemetaProvider(vn.songtv.app.net.Net.client),
             vn.songtv.app.provider.lyrics.LrcLibProvider(),

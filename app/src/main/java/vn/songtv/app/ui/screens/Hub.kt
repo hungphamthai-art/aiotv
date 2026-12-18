@@ -93,13 +93,19 @@ private val gates = listOf(
         listOf(Color(0xF20E1430), Color(0x99121A3A), Color(0x002A3B7A)), "youtube", Section.YOUTUBE),
 )
 
-/** Real artwork for a gate: backdrops (Cinema) or video thumbnails (Play) from the providers. */
+/**
+ * Real artwork for a gate, different every visit: a random pick from every title (Cinema: backdrops
+ * from Home, Movies, Series, Anime) or video (Play: YouTube and music thumbnails) loaded so far.
+ */
 @Composable
 private fun gateArt(g: Gate): List<String> = produceState(emptyList<String>(), g) {
-    val rows = Cache.get(g.cacheKey) ?: runCatching { Media.section(g.section).also { Cache.put(g.cacheKey, it) } }.getOrNull().orEmpty()
-    value = rows.asSequence().flatMap { it.items.asSequence() }
-        .mapNotNull { if (g.mode == Mode.CINEMA) it.backdrop else it.thumb?.takeIf { _ -> it.kind == vn.aio.core.model.Kind.VIDEO } }
-        .distinct().take(6).toList()
+    val keys = if (g.mode == Mode.CINEMA) listOf("home", "movies", "series", "anime") else listOf("youtube", "music")
+    var rows = keys.flatMap { Cache.get(it).orEmpty() }
+    if (rows.isEmpty()) rows = runCatching { Media.section(g.section).also { Cache.put(g.cacheKey, it) } }.getOrNull().orEmpty()
+    val pool = rows.asSequence().flatMap { it.items.asSequence() }
+        .mapNotNull { if (g.mode == Mode.CINEMA) it.backdrop else it.thumb?.takeIf { _ -> it.isStream && !it.isLive } }
+        .distinct().toList()
+    value = pool.shuffled(kotlin.random.Random(System.nanoTime())).take(8)
 }.value
 
 /**

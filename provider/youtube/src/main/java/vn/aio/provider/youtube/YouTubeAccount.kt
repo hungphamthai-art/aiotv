@@ -93,7 +93,7 @@ class YouTubeAccount(
 
     override suspend fun signOut() {
         accounts.refreshToken(ID)?.let { tok -> runCatching { post("https://oauth2.googleapis.com/revoke", mapOf("token" to tok)) } }
-        accounts.signOut(ID); access = null; st.value = AuthState.SignedOut
+        accounts.signOut(ID); access = null; likedCache = null; st.value = AuthState.SignedOut
     }
 
     private suspend fun token(): String {
@@ -148,15 +148,34 @@ class YouTubeAccount(
         return out
     }
 
-    /** Videos the account liked. */
-    suspend fun likedVideos(): List<Item> {
-        val a = api("GET", "videos?part=snippet,contentDetails&myRating=like&maxResults=50").optJSONArray("items") ?: return emptyList()
-        return List(a.length()) { a.getJSONObject(it) }.map { v ->
-            val sn = v.getJSONObject("snippet")
-            Item("https://www.youtube.com/watch?v=${v.getString("id")}", sn.optString("title"), author = sn.optString("channelTitle"),
-                authorUrl = "https://www.youtube.com/channel/${sn.optString("channelId")}", thumb = thumb(sn),
-                duration = isoSeconds(v.optJSONObject("contentDetails")?.optString("duration")), kind = Kind.VIDEO)
-        }
+    private var likedCache: Pair<Long, List<Pair<Item, String>>>? = null
+
+    /** Everything the account liked (newest first, up to 150) with its YouTube category id; cached 10 min. */
+    private suspend fun liked(): List<Pair<Item, String>> {
+        likedCache?.takeIf { System.currentTimeMillis() - it.first < 600_000 }?.let { return it.second }
+        val out = ArrayList<Pair<Item, String>>(); var page: String? = null
+        do {
+            val r = api("GET", "videos?part=snippet,contentDetails&myRating=like&maxResults=50" + (page?.let { "&pageToken=$it" } ?: ""))
+            val a = r.optJSONArray("items")
+            for (i in 0 until (a?.length() ?: 0)) {
+                val v = a!!.getJSONObject(i); val sn = v.getJSONObject("snippet")
+                out += Item("https://www.youtube.com/watch?v=${v.getString("id")}", sn.optString("title"), author = sn.optString("channelTitle"),
+                    authorUrl = "https://www.youtube.com/channel/${sn.optString("channelId")}", thumb = thumb(sn),
+                    duration = isoSeconds(v.optJSONObject("contentDetails")?.optString("duration")), kind = Kind.VIDEO) to sn.optString("categoryId")
+            }
+            page = r.optString("nextPageToken").ifBlank { null }
+        } while (page != null && out.size < 150)
+        likedCache = System.currentTimeMillis() to out
+        return out
+    }
+
+    /** Videos the account liked (music videos included: YouTube lists them as videos). */
+    suspend fun likedVideos(): List<Item> = liked().map { it.first }
+
+    /** Liked videos in YouTube's Music category, as songs (played in the music player). */
+    suspend fun likedMusic(): List<Item> = liked().filter { it.second == "10" }.map { (v, _) ->
+        v.copy(url = v.url.replace("www.youtube.com", "music.youtube.com"), kind = Kind.SONG,
+            author = v.author.removeSuffix(" - Topic"))
     }
 
     /** The account's own playlists. */

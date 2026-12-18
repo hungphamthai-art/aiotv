@@ -57,20 +57,42 @@ object YouTubeApi {
         val kiosks = specs.map { (title, id) ->
             async { Row(title, runCatching { kiosk(id) }.getOrDefault(emptyList())) }
         }
-        val related = async {
-            val last = Library.history.value.firstOrNull { it.kind == Kind.VIDEO && !it.isLive }
-            if (last == null) null else runCatching {
-                Row("Vì bạn đã xem \"${last.title.take(40)}\"",
-                    stream(last.url).relatedItems.mapNotNull { Item.from(it) }.filter { it.isStream })
-            }.getOrNull()
-        }
         val rows = mutableListOf<Row>()
-        subs.await().takeIf { it.isNotEmpty() }?.let { rows += Row("Mới từ kênh bạn theo dõi", it, id = "youtube:subscriptions", source = "youtube") }
-        related.await()?.takeIf { it.items.isNotEmpty() }?.let { rows += it }
+        subs.await().takeIf { it.isNotEmpty() }?.let { rows += Row("Mới từ kênh bạn đăng ký", it, id = "youtube:subscriptions", source = "youtube") }
         Library.history.value.filter { it.kind == Kind.VIDEO }.take(20).takeIf { it.isNotEmpty() }
-            ?.let { rows += Row("Xem lại", it) }
+            ?.let { rows += Row("Xem lại", it, id = "youtube:again", source = "youtube") }
         rows += kiosks.awaitAll().filter { it.items.isNotEmpty() }
         rows
+    }
+
+    /** Videos YouTube lists next to [url] ("up next"), streams only. */
+    suspend fun related(url: String): List<Item> = stream(url).relatedItems.mapNotNull { Item.from(it) }.filter { it.isStream }
+
+    /**
+     * Personal video rows from the viewer's own signals: videos liked on their Google account and
+     * videos watched here. "Dành cho bạn" blends what YouTube lists next to several of them;
+     * then one "because you liked / watched" row for the newest of each.
+     */
+    suspend fun forYouVideos(liked: List<Item>): List<Row> = coroutineScope {
+        Library.ready.await()
+        val watched = Library.history.value.filter { it.kind == Kind.VIDEO && !it.isLive }.distinctBy { it.key }
+        val likedKeys = liked.map { it.key }.toSet()
+        val seeds = Recommender.seeds(liked.take(20), watched.take(20), 7)
+        if (seeds.isEmpty()) return@coroutineScope emptyList()
+        val gate = kotlinx.coroutines.sync.Semaphore(3)
+        val lists = seeds.map { (seed, w) ->
+            async { gate.acquire(); try { Triple(seed, w, runCatching { related(seed.url) }.getOrDefault(emptyList())) } finally { gate.release() } }
+        }.awaitAll()
+        val exclude = (liked + watched.take(200)).map { it.key }.toSet()
+        val favs = Library.channels.value.map { it.url.substringAfterLast('/') }.toSet()
+        val rows = mutableListOf<Row>()
+        Recommender.blend(lists.map { Recommender.Seeded(it.third, it.second) }, exclude, favs, limit = 48)
+            .takeIf { it.size >= 6 }?.let { rows += Row("Dành cho bạn", it, big = true, id = "youtube:foryou", source = "youtube") }
+        val firstLiked = lists.firstOrNull { it.first.key in likedKeys && it.third.isNotEmpty() }
+        val firstWatched = lists.firstOrNull { it.first.key !in likedKeys && it.third.isNotEmpty() }
+        firstLiked?.let { (s, _, l) -> rows += Row("Vì bạn đã thích \"${s.title.take(40)}\"", l.filter { it.key !in exclude }, id = "youtube:likedrel:${s.key}", source = "youtube") }
+        firstWatched?.let { (s, _, l) -> rows += Row("Vì bạn đã xem \"${s.title.take(40)}\"", l.filter { it.key !in exclude }, id = "youtube:related:${s.key}", source = "youtube") }
+        rows.filter { it.items.size >= 4 }
     }
 
     // ---------- comments, description, chapters ----------
@@ -149,11 +171,20 @@ object YouTubeApi {
         }.awaitAll().filterNotNull().filter { it.items.size >= 4 }
     }
 
-    suspend fun musicHome(): List<Row> = coroutineScope {
+    /**
+     * Music home. Personal first: "Mix dành cho bạn" blends YouTube Music radios started from songs
+     * the viewer liked on their Google account and songs played here; then a radio per favourite,
+     * their liked songs, replays. Then the general shelves.
+     */
+    suspend fun musicHome(liked: List<Item> = emptyList()): List<Row> = coroutineScope {
         Library.ready.await()
-        val recent = Library.history.value.filter { it.kind == Kind.SONG }
-        val seed = recent.firstOrNull()
-        val radio = async { seed?.let { s -> runCatching { mix(s).drop(1).take(25) }.getOrNull() } }
+        val recent = Library.history.value.filter { it.kind == Kind.SONG }.distinctBy { it.key }
+        val favSongs = Library.favorites.value.filter { it.kind == Kind.SONG }
+        val seeds = Recommender.seeds(liked.take(20) + favSongs.take(10), recent.take(20), 6)
+        val gate = kotlinx.coroutines.sync.Semaphore(3)
+        val radios = seeds.map { (seed, w) ->
+            async { gate.acquire(); try { Triple(seed, w, runCatching { mix(seed).drop(1).take(40) }.getOrDefault(emptyList())) } finally { gate.release() } }
+        }
         val trending = async { runCatching { kiosk("trending_music", music = true) }.getOrDefault(emptyList()) }
         val charts = async {
             runCatching { search("top hits việt nam ${java.time.Year.now()}", Q.MUSIC_PLAYLISTS).items }
@@ -162,12 +193,18 @@ object YouTubeApi {
         val newReleases = async {
             runCatching { search("nhạc mới nhất", Q.MUSIC_SONGS).items }.getOrDefault(emptyList())
         }
+        val r = radios.awaitAll()
         val rows = mutableListOf<Row>()
-        if (recent.isNotEmpty()) rows += Row("Nghe lại", recent.take(20))
-        radio.await()?.takeIf { it.isNotEmpty() }?.let { rows += Row("Radio từ \"${seed!!.title.take(36)}\"", it) }
-        Library.favorites.value.filter { it.kind == Kind.SONG }.takeIf { it.isNotEmpty() }
-            ?.let { rows += Row("Bài hát đã thích", it) }
-        // Honest labels: these two rows are search results, not editorial charts (P0 fix).
+        val known = (recent.take(30) + liked).map { it.key }.toSet()
+        Recommender.blend(r.map { Recommender.Seeded(it.third, it.second) }, exclude = known, limit = 50, perChannel = 3, skipShorts = false)
+            .takeIf { it.size >= 6 }?.let { rows += Row("Mix dành cho bạn", it, big = true, id = "ytmusic:foryou", source = "ytmusic") }
+        if (recent.isNotEmpty()) rows += Row("Nghe lại", recent.take(20), id = "ytmusic:again", source = "ytmusic")
+        r.filter { it.third.size >= 6 }.take(3).forEach { (s, _, l) ->
+            rows += Row("Radio từ \"${s.title.take(36)}\"", l, id = "ytmusic:radio:${s.key}", source = "ytmusic")
+        }
+        liked.takeIf { it.isNotEmpty() }?.let { rows += Row("Bài hát đã thích trên YouTube", it, id = "ytmusic:liked", source = "ytmusic") }
+        favSongs.takeIf { it.isNotEmpty() }?.let { rows += Row("Bài hát đã thích", it, id = "ytmusic:fav", source = "ytmusic") }
+        // Honest labels: these rows are search results, not editorial charts (P0 fix).
         newReleases.await().takeIf { it.isNotEmpty() }?.let { rows += Row("Từ tìm kiếm: nhạc mới", it) }
         trending.await().takeIf { it.isNotEmpty() }?.let { rows += Row("Thịnh hành", it) }
         charts.await().takeIf { it.isNotEmpty() }?.let { rows += Row("Từ tìm kiếm: playlist top hits", it) }
