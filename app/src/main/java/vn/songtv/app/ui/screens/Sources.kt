@@ -79,11 +79,16 @@ fun StreamsScreen(item: Item) {
     var list by remember { mutableStateOf<List<Pair<StreamOption, vn.aio.core.model.StreamTags>>?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var filter by remember { mutableIntStateOf(0) } // 0 all, 2160, 1080, 720, 480 (≤)
+    var remembered by remember { mutableStateOf<StreamOption?>(null) }
     LaunchedEffect(item.url, retry) {
         list = null
         val got = runCatching { Media.streams(item) }.getOrDefault(emptyList())
         // Highest quality first, then biggest file; torrents / external links at the end.
-        list = got.map { it to vn.aio.core.model.StreamTags.parse(it.title) }.sortedWith(vn.aio.core.model.StreamTags.order)
+        val sorted = got.map { it to vn.aio.core.model.StreamTags.parse(it.title) }.sortedWith(vn.aio.core.model.StreamTags.order)
+        // What was chosen for this film/series before goes first (resume, next episode).
+        val mem = vn.songtv.app.player.TitleMemory.best(item, got)
+        list = if (mem == null) sorted else sorted.sortedBy { if (it.first == mem) 0 else 1 }
+        remembered = mem
         PlayerManager.streamsFor[item.key] = list!!.map { it.first }
     }
     val first = remember { FocusRequester() }
@@ -117,7 +122,8 @@ fun StreamsScreen(item: Item) {
                 LazyColumn(contentPadding = PaddingValues(start = 48.dp, end = 48.dp, bottom = 60.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(shown.size) { i ->
                         val (s, t) = shown[i]
-                        StreamRow(s, t, if (i == 0) Modifier.focusRequester(first) else Modifier, lastUsed = s.source == last && s.unsupported == null) {
+                        StreamRow(s, t, if (i == 0) Modifier.focusRequester(first) else Modifier,
+                            lastUsed = if (remembered != null) s == remembered else s.source == last && s.unsupported == null) {
                             when {
                                 s.unsupported != null -> Nav.toast.value = s.unsupported
                                 PlayerManager.isYouTube(s.url) -> { PlayerManager.playOne(Item(s.url, "${item.title} (YouTube)", kind = Kind.VIDEO), audio = false); Nav.go(Screen.Video) }
@@ -165,7 +171,7 @@ private fun StreamRow(s: StreamOption, t: vn.aio.core.model.StreamTags, modifier
             Text(t.source.ifBlank { "—" }, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.width(colSrc))
             Column(Modifier.width(colAddon)) {
                 Text(s.source.ifBlank { "Nguồn" }, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (lastUsed) Text("dùng lần trước", style = MaterialTheme.typography.labelSmall)
+                if (lastUsed) Text("đã chọn lần trước", style = MaterialTheme.typography.labelSmall)
             }
             Column(Modifier.weight(1f)) {
                 Text(s.title.lineSequence().drop(1).joinToString(" ").ifBlank { s.title }, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)

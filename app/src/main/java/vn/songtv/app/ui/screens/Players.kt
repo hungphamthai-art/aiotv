@@ -240,6 +240,8 @@ fun VideoScreen() {
         if (level == 1) { delay(5000); if (PlayerManager.exo.isPlaying && drawer == null) level = 0 }
     }
     BackHandler(level > 0 && drawer == null) { level = 0 }
+    val pick by PlayerManager.pickSource.collectAsState()
+    LaunchedEffect(pick) { pick?.let { PlayerManager.pickSource.value = null; Nav.go(Screen.Streams(it)) } }
     BackHandler(drawer != null) { drawer = null }
 
     // Embedded subtitles (rendered by Media3) follow the same size/background settings.
@@ -296,7 +298,8 @@ fun VideoScreen() {
 
         // Level 1: time bar with the transport buttons under it.
         AnimatedVisibility(level == 1, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it / 2 } + fadeIn(), exit = fadeOut()) {
-            MiniControls(seekFocus, onKey = { lastKey = System.currentTimeMillis() }, up = { level = 0 }, down = { level = 2 })
+            MiniControls(seekFocus, onKey = { lastKey = System.currentTimeMillis() }, up = { level = 0 }, down = { level = 2 },
+                openDrawer = { d -> level = 0; drawer = d })
         }
         // Level 2: detailed options (audio, subtitles, quality, speed…).
         AnimatedVisibility(level == 2, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it / 2 } + fadeIn(), exit = fadeOut()) {
@@ -399,8 +402,7 @@ private fun VideoPanel(item: Item?, related: List<Item>, close: () -> Unit, up: 
                     }
                 }
             }
-            Text("▲ Tuỳ chọn", style = MaterialTheme.typography.labelMedium, color = C.Text3, modifier = Modifier.padding(start = 48.dp, top = 8.dp))
-        } else Text("Chưa có video tiếp theo  •  ▲ Tuỳ chọn", style = MaterialTheme.typography.bodyMedium, color = C.Text2, modifier = Modifier.padding(start = 48.dp).focusRequester(nextFocus).focusable())
+        } else Text("Chưa có video tiếp theo", style = MaterialTheme.typography.bodyMedium, color = C.Text2, modifier = Modifier.padding(start = 48.dp).focusRequester(nextFocus).focusable())
     }
 }
 
@@ -447,7 +449,7 @@ private fun PlayerTopInfo(item: Item?, quality: String) {
         else null
     }
     val clock = remember(tick) { java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date()) }
-    val shadow = androidx.compose.ui.graphics.Shadow(Color(0x99000000), blurRadius = 10f)
+    val shadow = androidx.compose.ui.graphics.Shadow(Color(0xCC000000), offset = androidx.compose.ui.geometry.Offset(0f, 1.5f), blurRadius = 3f)
     Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xD9000000), Color(0x66000000), Color.Transparent)))) {
         Row(Modifier.padding(start = 48.dp, top = 30.dp, end = 48.dp, bottom = 56.dp), verticalAlignment = Alignment.Top) {
             // accent bar
@@ -555,8 +557,6 @@ private fun VideoOptions(item: Item?, openDrawer: (String) -> Unit, close: () ->
         Row(Modifier.onFocusChanged { if (it.hasFocus) row = 1 }.horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 48.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PlayerOptionPills(openDrawer)
         }
-        Spacer(Modifier.height(10.dp))
-        Text("▲ Thanh thời gian   ▼ Tiếp theo & đã xem", style = MaterialTheme.typography.labelMedium, color = C.Text3, modifier = Modifier.padding(horizontal = 48.dp))
     }
 }
 
@@ -566,7 +566,7 @@ private fun VideoOptions(item: Item?, openDrawer: (String) -> Unit, close: () ->
  */
 @UnstableApi
 @Composable
-private fun MiniControls(focusSeek: Boolean, onKey: () -> Unit, up: () -> Unit, down: () -> Unit) {
+private fun MiniControls(focusSeek: Boolean, onKey: () -> Unit, up: () -> Unit, down: () -> Unit, openDrawer: (String) -> Unit) {
     val seekF = remember { FocusRequester() }
     val playF = remember { FocusRequester() }
     var row by remember { mutableIntStateOf(if (focusSeek) 0 else 1) }
@@ -645,13 +645,41 @@ private fun MiniControls(focusSeek: Boolean, onKey: () -> Unit, up: () -> Unit, 
             RoundIcon(Icons.Rounded.Replay10, { PlayerManager.exo.seekBack(); pos = PlayerManager.exo.currentPosition }, size = 44.dp)
             RoundIcon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, { PlayerManager.togglePlay() }, Modifier.focusRequester(playF), size = 50.dp, big = true)
             RoundIcon(Icons.Rounded.Forward10, { PlayerManager.exo.seekForward(); pos = PlayerManager.exo.currentPosition }, size = 44.dp)
-            Spacer(Modifier.width(14.dp))
-            Text(if (seekFocused) "◄ ► tua 10 giây" else "▼ Tuỳ chọn", style = MaterialTheme.typography.labelMedium, color = C.Text3)
+            Spacer(Modifier.width(22.dp))
+            // Middle: what is chosen right now — subtitles, audio, source — one press to change.
+            QuickChoices(openDrawer)
             Spacer(Modifier.weight(1f))
             // Right: previous / next (episode for series, video otherwise).
             val series = remember(PlayerManager.current.collectAsState().value) { PlayerManager.seasonEpisodes().first.isNotEmpty() }
             Pill(if (series) "Tập trước" else "Trước", { PlayerManager.previous() }, icon = Icons.Rounded.SkipPrevious)
             Pill(if (series) "Tập tiếp" else "Tiếp", { PlayerManager.next() }, icon = Icons.Rounded.SkipNext)
+        }
+    }
+}
+
+/** Layer 1: current subtitles / audio / source as small pills (the drawers change them). */
+@UnstableApi
+@Composable
+private fun QuickChoices(openDrawer: (String) -> Unit) {
+    val sub by vn.songtv.app.player.Subs.selected.collectAsState()
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { delay(1500); tick++ } }
+    val audio = remember(tick) {
+        val a = PlayerManager.exo.audioFormat
+        if (a == null) null else listOfNotNull(
+            a.language?.let { vn.songtv.app.player.Lang.name(it) }?.ifBlank { null },
+            vn.songtv.app.player.Formats.channels(a.channelCount).ifBlank { null },
+        ).joinToString(" ").ifBlank { "Mặc định" }
+    }
+    val stream = remember(tick) { PlayerManager.currentStream() }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Pill("Phụ đề: " + (if (sub is vn.songtv.app.player.SubChoice.Off) "tắt" else vn.songtv.app.player.Lang.name(sub.lang)),
+            { openDrawer("subs") }, icon = Icons.Rounded.Subtitles)
+        if (audio != null) Pill(audio, { openDrawer("audio") }, icon = Icons.Rounded.Headphones)
+        if (stream != null) {
+            val t = vn.aio.core.model.StreamTags.parse(stream.title)
+            Pill(listOf(t.qualityLabel.takeIf { it != "?" } ?: "", t.hdr).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "Nguồn" },
+                { openDrawer("sources") }, icon = Icons.Rounded.SwapHoriz)
         }
     }
 }

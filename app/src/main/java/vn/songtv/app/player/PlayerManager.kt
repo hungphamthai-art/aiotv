@@ -53,6 +53,8 @@ object PlayerManager {
     val index = MutableStateFlow(-1)
     /** Videos watched in this session, oldest first (the player's ▼▼▼ row lets you go back to them). */
     val trail = MutableStateFlow<List<Item>>(emptyList())
+    /** Set when the next episode needs the viewer to choose its source (the video screen opens the list). */
+    val pickSource = MutableStateFlow<Item?>(null)
     val current = MutableStateFlow<Item?>(null)
     val info = MutableStateFlow<StreamInfo?>(null)
     val audioOnly = MutableStateFlow(false)
@@ -78,7 +80,7 @@ object PlayerManager {
     /** Remembered audio language (chosen in the subtitles & audio panel) is applied once per video. */
     private fun applyAudioPreference() {
         if (audioApplied) return
-        val want = Prefs.audioLang.ifBlank { return }
+        val want = (TitleMemory.audioLang(current.value) ?: Prefs.audioLang).ifBlank { return }
         val list = tracks(C.TRACK_TYPE_AUDIO)
         if (list.size < 2) return
         audioApplied = true
@@ -103,6 +105,7 @@ object PlayerManager {
     /** Plays [item] from a direct [stream] picked by the viewer. */
     fun playStream(item: Item, stream: vn.aio.core.model.StreamOption) {
         direct[item.key] = stream
+        TitleMemory.saveStream(item, stream)
         play(listOf(item), 0, audio = false)
     }
 
@@ -656,7 +659,15 @@ object PlayerManager {
             val src = currentStream()?.source
             val all = runCatching { vn.aio.core.data.Media.streams(ep) }.getOrDefault(emptyList())
                 .filter { it.unsupported == null && !isYouTube(it.url) }
-            val s = all.firstOrNull { it.source == src } ?: all.firstOrNull()
+            // Same kind of file as chosen for this series (add-on, quality, HDR, Vietsub…); when the
+            // new episode has nothing close, the viewer picks again.
+            val remembered = TitleMemory.best(ep, all)
+            if (remembered == null && TitleMemory.hasStream(ep) && all.isNotEmpty()) {
+                skippedToast.value = "Tập này không có nguồn giống tập trước — chọn lại nguồn"
+                pickSource.value = ep
+                return@launch
+            }
+            val s = remembered ?: all.firstOrNull { it.source == src } ?: all.firstOrNull()
             if (s != null) playStream(ep, s) else skippedToast.value = "Không tìm thấy nguồn cho tập này"
         }
     }

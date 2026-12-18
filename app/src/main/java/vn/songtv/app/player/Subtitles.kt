@@ -197,7 +197,7 @@ object Subs {
     private fun maybeAuto() {
         if (autoDone || !externalReady || !tracksReady) return
         autoDone = true
-        val pref = Prefs.subLang
+        val pref = TitleMemory.subLang(PlayerManager.current.value) ?: Prefs.subLang
         if (pref == "off") { select(SubChoice.Off, remember = false); return }
         val want = Lang.code(pref.ifBlank { "vi" })
         val pick = embedded.firstOrNull { Lang.code(it.lang) == want } ?: external.firstOrNull { Lang.code(it.lang) == want }
@@ -208,7 +208,11 @@ object Subs {
     /** Picks a subtitle; [remember] stores its language as the default for the next videos. */
     fun select(c: SubChoice, remember: Boolean = true) {
         selected.value = c
-        if (remember) Prefs.subLang = if (c is SubChoice.Off) "off" else Lang.code(c.lang)
+        if (remember) {
+            val code = if (c is SubChoice.Off) "off" else Lang.code(c.lang)
+            Prefs.subLang = code
+            PlayerManager.current.value?.let { TitleMemory.saveSub(it, code) }
+        }
         text.value = ""; ticker?.cancel(); cues = emptyList()
         when (c) {
             SubChoice.Off -> PlayerManager.selectTrack(androidx.media3.common.C.TRACK_TYPE_TEXT, null)

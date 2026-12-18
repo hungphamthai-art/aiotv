@@ -1,5 +1,6 @@
 package vn.songtv.app.ui.screens
 
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import vn.songtv.app.data.Prefs
@@ -398,7 +399,7 @@ private fun HeroInfo(hero: HeroState, playFocus: FocusRequester) {
                 item.title,
                 style = MaterialTheme.typography.headlineMedium.copy(
                     fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.3).sp,
-                    shadow = androidx.compose.ui.graphics.Shadow(Color(0x99000000), blurRadius = 12f),
+                    shadow = androidx.compose.ui.graphics.Shadow(Color(0xCC000000), offset = androidx.compose.ui.geometry.Offset(0f, 2f), blurRadius = 4f),
                 ),
                 color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
@@ -497,7 +498,7 @@ private fun MetaLine(item: Item) {
             Spacer(Modifier.width(10.dp))
         }
         Text(parts.joinToString("  •  "), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium,
-            shadow = androidx.compose.ui.graphics.Shadow(Color(0x99000000), blurRadius = 8f)), color = Color(0xFFD2D2DA), maxLines = 1)
+            shadow = androidx.compose.ui.graphics.Shadow(Color(0xCC000000), offset = androidx.compose.ui.geometry.Offset(0f, 1.5f), blurRadius = 3f)), color = Color(0xFFD2D2DA), maxLines = 1)
     }
 }
 
@@ -531,9 +532,20 @@ private fun HeroCorner(hero: HeroState, modifier: Modifier) {
     if (!item.isTitle) return
     var det by remember(item.key) { mutableStateOf(heroDetailsForTest?.invoke(item)) }
     LaunchedEffect(item.key) { if (det == null) { delay(250); det = runCatching { Media.details(item) }.getOrNull() } }
-    val shadow = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color(0xCC000000), blurRadius = 10f))
+    // Crisp on bright skies too: a tight dark outline-like shadow (a wide blur smeared the letters).
+    val shadow = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color(0xE6000000), offset = androidx.compose.ui.geometry.Offset(0f, 1.5f), blurRadius = 3f))
     val genreVi = remember(item.kind) { Media.genres(item.kind).toMap() }
-    Column(modifier.width(340.dp), horizontalAlignment = Alignment.End) {
+    Column(
+        modifier.width(380.dp)
+            // soft dark glow behind the block so it reads over any backdrop
+            .drawBehind {
+                // a round glow that fades out well past the text (no box edges)
+                val c = androidx.compose.ui.geometry.Offset(size.width * 0.62f, size.height * 0.55f)
+                val r = size.width * 0.85f
+                drawCircle(Brush.radialGradient(0f to Color(0x8C000000), 0.55f to Color(0x4D000000), 1f to Color.Transparent, center = c, radius = r), radius = r, center = c)
+            },
+        horizontalAlignment = Alignment.End,
+    ) {
         item.rating?.let { r ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("IMDb", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Black), color = Color.Black,
@@ -547,10 +559,10 @@ private fun HeroCorner(hero: HeroState, modifier: Modifier) {
         @Composable fun line(label: String, value: String) {
             Text(
                 androidx.compose.ui.text.buildAnnotatedString {
-                    withStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFF8C8C99))) { append("$label: ") }
-                    withStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFFE8E8EE))) { append(value) }
+                    withStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFFB4B4C0), fontWeight = FontWeight.Medium)) { append("$label: ") }
+                    withStyle(androidx.compose.ui.text.SpanStyle(color = Color.White, fontWeight = FontWeight.Medium)) { append(value) }
                 },
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp, textAlign = TextAlign.End).merge(shadow),
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.End).merge(shadow),
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }

@@ -128,6 +128,10 @@ object Prefs {
         get() = tick.intValue.let { sp.getInt("perfMode", 0) }
         set(v) { sp.edit().putInt("perfMode", v).apply(); bump() }
 
+    /** Per-title memory (player/TitleMemory): JSON per film or series. */
+    fun memo(key: String): String? = sp.getString("tm:$key", null)
+    fun setMemo(key: String, v: String) { sp.edit().putString("tm:$key", v).apply() }
+
     /** Remembered subtitle language ("vi", "en"…), "off", or "" = not chosen yet (Vietnamese first). */
     var subLang: String
         get() = tick.intValue.let { sp.getString("subLang", "") ?: "" }
