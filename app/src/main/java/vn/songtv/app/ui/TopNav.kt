@@ -109,6 +109,8 @@ fun TopNav(overHero: Boolean, modifier: Modifier = Modifier) {
                 }
             }
             Spacer(Modifier.weight(1f))
+            MiniPlayer()
+            Spacer(Modifier.width(10.dp))
             NavIcon(Icons.Rounded.Search, "Tìm kiếm", current == Screen.Search) { prepareSearch(mode); Nav.tab(Screen.Search) }
             Spacer(Modifier.width(10.dp))
             NavIcon(Icons.Rounded.Person, "Tài khoản & cài đặt", current == Screen.Settings) { Nav.tab(Screen.Settings) }

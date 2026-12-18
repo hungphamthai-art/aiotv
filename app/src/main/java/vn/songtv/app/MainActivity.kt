@@ -154,6 +154,17 @@ class MainActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (KeyHub.handler?.invoke(event) == true) return true
+        // Remote media keys work on every screen (the video screen's own player handles them there).
+        if (event.action == KeyEvent.ACTION_DOWN && Nav.top != vn.songtv.app.ui.Screen.Video && PlayerManager.isReady && PlayerManager.current.value != null) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> { PlayerManager.togglePlay(); return true }
+                KeyEvent.KEYCODE_MEDIA_PLAY -> { PlayerManager.exo.play(); return true }
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> { PlayerManager.exo.pause(); return true }
+                KeyEvent.KEYCODE_MEDIA_NEXT -> { PlayerManager.next(); return true }
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { PlayerManager.previous(); return true }
+                KeyEvent.KEYCODE_MEDIA_STOP -> { PlayerManager.stop(); return true }
+            }
+        }
         return super.dispatchKeyEvent(event)
     }
 
@@ -239,7 +250,7 @@ private fun AppContent(onExit: () -> Unit) {
                 }
             }
             TopNav(overHero = top.isHero, modifier = Modifier.align(Alignment.TopCenter))
-            MiniPlayer(Modifier.align(Alignment.BottomEnd).padding(24.dp))
+
         }
         ItemMenu()
         Toast(Modifier.align(Alignment.TopCenter).padding(top = 28.dp))

@@ -79,7 +79,11 @@ fun HubScreen() {
         }
     ) {
         Column(Modifier.fillMaxSize().padding(horizontal = 60.dp, vertical = 32.dp)) {
-            AioWordmark(28)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                AioWordmark(28)
+                Spacer(Modifier.weight(1f))
+                vn.songtv.app.ui.MiniPlayer()
+            }
             Spacer(Modifier.height(20.dp))
             Text("Hôm nay bạn muốn xem gì?", style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold), color = C.Text)
             Spacer(Modifier.height(18.dp))

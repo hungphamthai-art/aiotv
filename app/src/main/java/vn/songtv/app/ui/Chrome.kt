@@ -1,5 +1,6 @@
 package vn.songtv.app.ui
 
+import androidx.compose.foundation.layout.widthIn
 import vn.aio.core.designsystem.*
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
@@ -110,26 +111,24 @@ fun MiniPlayer(modifier: Modifier = Modifier) {
     val audio by PlayerManager.audioOnly.collectAsState()
     val it = item ?: return
     if (!audio) return
-    Row(
-        modifier.clip(RoundedCornerShape(40.dp)).background(C.Surface2).padding(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    // Compact "now playing" for the TOP bar: one press Up reaches it (it used to sit bottom-right,
+    // behind every row). Left part opens the player, the round button pauses/plays.
+    Row(modifier.height(38.dp), verticalAlignment = Alignment.CenterVertically) {
         Surface(
             onClick = { Nav.openPlayer() },
-            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(32.dp)),
-            colors = ClickableSurfaceDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color(0x22FFFFFF)),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
+            modifier = Modifier.height(38.dp),
+            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(19.dp)),
+            colors = ClickableSurfaceDefaults.colors(containerColor = Color(0x26FFFFFF), contentColor = C.Text, focusedContainerColor = Color.White, focusedContentColor = Color.Black),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
         ) {
-            Row(Modifier.padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                AsyncImage(it.thumb ?: thumbFor(it), null, Modifier.size(52.dp).clip(RoundedCornerShape(26.dp)), contentScale = ContentScale.Crop)
-                Column(Modifier.padding(start = 12.dp).width(200.dp)) {
-                    Text(it.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = C.Text)
-                    Text(it.author, style = MaterialTheme.typography.bodySmall, maxLines = 1, color = C.Text2)
-                }
+            Row(Modifier.padding(start = 4.dp, end = 12.dp).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
+                AsyncImage(it.thumb ?: thumbFor(it), null, Modifier.size(30.dp).clip(RoundedCornerShape(15.dp)), contentScale = ContentScale.Crop)
+                Text(it.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 8.dp).widthIn(max = 170.dp))
             }
         }
         Spacer(Modifier.width(6.dp))
-        RoundIcon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, { PlayerManager.togglePlay() }, size = 48.dp)
+        RoundIcon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, { PlayerManager.togglePlay() }, size = 38.dp)
     }
 }
 
