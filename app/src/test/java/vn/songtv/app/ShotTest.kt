@@ -120,7 +120,13 @@ class ShotTest {
 
         val c2 = Robolectric.buildActivity(MainActivity::class.java).setup()
         repeat(260) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)) }  // past the intro
-        vn.songtv.app.player.PlayerManager.current.value = vn.aio.core.model.Item("stremio:bcs:s5e3", "Better Call Saul · S5:E3 The Guy for This", author = "[RD+] Torrentio", kind = vn.aio.core.model.Kind.VIDEO, thumb = bd)
+        val names = listOf("Magic Man", "50% Off", "The Guy for This", "Namaste", "Dedicado a Max")
+        val eps = (4..5).flatMap { se -> names.mapIndexed { i, n -> vn.aio.core.model.Episode(se, i + 1, n, "Jimmy nhận một vụ mới khiến Kim lo lắng; Mike phải chọn phe trong cuộc chiến của băng đảng.", bd, "2020-03-0${i + 1}") } }
+        val epItems = eps.map { e -> vn.aio.core.model.Item("stremio:series:bcs:${e.season}:${e.episode}", "Better Call Saul · S${e.season}:E${e.episode} ${e.title}", kind = vn.aio.core.model.Kind.SERIES, backdrop = bd) }
+        vn.songtv.app.player.PlayerManager.setEpisodes(epItems, eps)
+        vn.aio.core.data.Library.saveProgress(epItems[5].key, 47 * 60_000L, 48 * 60_000L)
+        vn.aio.core.data.Library.saveProgress(epItems[6].key, 20 * 60_000L, 48 * 60_000L)
+        vn.songtv.app.player.PlayerManager.current.value = epItems[7]
         vn.songtv.app.ui.Nav.enter(vn.songtv.app.ui.Mode.CINEMA)
         vn.songtv.app.player.PlayerManager.trail.value = (1..2).map { vn.aio.core.model.Item("stremio:bcs:s5e$it", "Better Call Saul · S5:E$it", kind = vn.aio.core.model.Kind.VIDEO, thumb = bd) }
         vn.songtv.app.ui.Nav.go(vn.songtv.app.ui.Screen.Video)

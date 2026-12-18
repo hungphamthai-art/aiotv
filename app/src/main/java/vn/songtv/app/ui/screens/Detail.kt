@@ -160,7 +160,7 @@ fun DetailScreen(item: Item) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (playLabel != null) Pill(playLabel, {
                             val target = epTarget ?: show
-                            m?.episodes?.let { eps -> PlayerManager.setEpisodes(eps.map { e -> episodeItem(show, e) }) }
+                            m?.episodes?.let { eps -> PlayerManager.setEpisodes(eps.map { e -> episodeItem(show, e) }, eps) }
                             Nav.go(Screen.Streams(target))
                         }, Modifier.focusRequester(first), icon = Icons.Rounded.PlayArrow, primary = true)
                         if (trailer != null) LabeledRound(Icons.Rounded.Movie, "Trailer", { playTrailer(it.copy(trailerYt = trailer)) }, if (playLabel == null) Modifier.focusRequester(first) else Modifier)
@@ -245,7 +245,7 @@ private fun Episodes(show: Item, eps: List<Episode>) {
                     Column(Modifier.width(220.dp)) {
                         Surface(
                             onClick = {
-                                PlayerManager.setEpisodes(eps.map { x -> episodeItem(show, x) })
+                                PlayerManager.setEpisodes(eps.map { x -> episodeItem(show, x) }, eps)
                                 Nav.go(Screen.Streams(episodeItem(show, e)))
                             },
                             modifier = Modifier.size(220.dp, 124.dp)

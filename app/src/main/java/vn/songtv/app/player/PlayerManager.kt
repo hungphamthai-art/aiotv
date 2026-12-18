@@ -595,7 +595,42 @@ object PlayerManager {
 
     /** Episodes of the series being watched (P7): when one ends, the next starts from the same add-ons. */
     private var episodes: List<Item> = emptyList()
-    fun setEpisodes(list: List<Item>) { episodes = list }
+    /** Per-episode data (still image, synopsis, air date) by episode key, for the player's episode list. */
+    val episodeMeta = HashMap<String, vn.aio.core.model.Episode>()
+    /** Bumped when the episode list changes (the player's list recomposes). */
+    val episodesVersion = MutableStateFlow(0)
+    fun setEpisodes(list: List<Item>, meta: List<vn.aio.core.model.Episode> = emptyList()) {
+        episodes = list
+        if (meta.size == list.size) list.zip(meta).forEach { (i, e) -> episodeMeta[i.key] = e }
+        episodesVersion.value++
+    }
+
+    private val seRx = Regex(""":(\d+):(\d+)$""")
+
+    /** All seasons of the current series (number → episodes in order). */
+    fun allSeasons(): Map<Int, List<Item>> =
+        episodes.groupBy { seRx.find(it.url)?.groupValues?.get(1)?.toIntOrNull() ?: 0 }.toSortedMap()
+
+    fun seasonOf(item: Item?): Int? = item?.let { seRx.find(it.url)?.groupValues?.get(1)?.toIntOrNull() }
+    fun episodeNumber(item: Item): Int? = seRx.find(item.url)?.groupValues?.get(2)?.toIntOrNull()
+
+    /**
+     * Started from "Xem tiếp" instead of the series page: the episode list is not known yet —
+     * fetch the series once so the player can list every episode.
+     */
+    suspend fun ensureEpisodes() {
+        val cur = current.value ?: return
+        val m = seRx.find(cur.url) ?: return
+        if (episodes.any { it.key == cur.key }) return
+        val showUrl = cur.url.removeSuffix(m.value)
+        val show = Item(showUrl, cur.title.substringBefore(" · "), kind = Kind.SERIES, thumb = cur.thumb, backdrop = cur.backdrop, logo = cur.logo, year = cur.year, genres = cur.genres)
+        val d = runCatching { vn.aio.core.data.Media.details(show) }.getOrNull() ?: return
+        val items = d.episodes.map { e ->
+            Item("$showUrl:${e.season}:${e.episode}", "${show.title} · S${e.season}:E${e.episode} ${e.title}", thumb = show.thumb, kind = Kind.SERIES,
+                backdrop = show.backdrop ?: e.thumb, logo = show.logo, description = e.overview, year = show.year, genres = show.genres)
+        }
+        if (items.any { it.key == cur.key }) setEpisodes(items, d.episodes)
+    }
 
     private fun onEnded() {
         if (repeat.value == 2) { exo.seekTo(0); exo.play(); return }

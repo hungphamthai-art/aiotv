@@ -1,5 +1,7 @@
 package vn.songtv.app.ui.screens
 
+import androidx.tv.material3.Icon
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.foundation.border
 import vn.aio.core.designsystem.RoundIcon
 import androidx.compose.material.icons.rounded.Forward10
@@ -147,6 +149,9 @@ fun VideoScreen() {
      */
     var level by remember { mutableIntStateOf(0) }
     var seekFocus by remember { mutableStateOf(false) }
+    var l3Has by remember { mutableStateOf(false) }
+    // Started from "Xem tiếp": load the series' episodes so ⏮ ⏭ and the episode list work.
+    LaunchedEffect(item?.key) { PlayerManager.ensureEpisodes() }
     var lastKey by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val controls = level > 0
     val panel = level >= 2
@@ -209,8 +214,9 @@ fun VideoScreen() {
             }
             lastKey = System.currentTimeMillis()
             // Controls open: the levels handle the keys themselves (▲▼ between levels, Back closes).
-            if (level == 3 && e.keyCode == KeyEvent.KEYCODE_DPAD_UP) { level = 2; return@handler true }
-            if (level == 3 && e.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) return@handler true
+            // Layer 3 before its list has focus: ▲ still goes back, ▼ does nothing.
+            if (level == 3 && !l3Has && e.keyCode == KeyEvent.KEYCODE_DPAD_UP) { level = 2; return@handler true }
+            if (level == 3 && !l3Has && e.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) return@handler true
             if (level > 0) return@handler when (e.keyCode) {
                 KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_CHANNEL_UP -> { PlayerManager.next(); true }
                 KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_CHANNEL_DOWN -> { PlayerManager.previous(); true }
@@ -307,7 +313,10 @@ fun VideoScreen() {
         }
         // Level 3: what's next, with what was watched before.
         AnimatedVisibility(level == 3, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it / 2 } + fadeIn(), exit = fadeOut()) {
-            VideoPanel(item, PlayerManager.related(info), close = { level = 0 }, up = { level = 2 })
+            val ver by PlayerManager.episodesVersion.collectAsState()
+            val series = remember(item, ver) { PlayerManager.seasonEpisodes().first.isNotEmpty() }
+            if (series) SeriesPanel(item, close = { level = 0 }, up = { level = 2 }, onHas = { l3Has = it })
+            else VideoPanel(item, PlayerManager.related(info), close = { level = 0 }, up = { level = 2 }, onHas = { l3Has = it })
         }
         // "Tập tiếp theo sau 10 giây": thumbnail, title, countdown ring.
         val upNext by PlayerManager.upNext.collectAsState()
@@ -342,7 +351,7 @@ fun VideoScreen() {
 
 @UnstableApi
 @Composable
-private fun VideoPanel(item: Item?, related: List<Item>, close: () -> Unit, up: () -> Unit) {
+private fun VideoPanel(item: Item?, related: List<Item>, close: () -> Unit, up: () -> Unit, onHas: (Boolean) -> Unit) {
     val nextFocus = remember { FocusRequester() }
     // Series: every episode of the season. Otherwise: the videos watched before in this session,
     // then this one, then what YouTube lists next. Either way the current one is marked and focus
@@ -364,7 +373,7 @@ private fun VideoPanel(item: Item?, related: List<Item>, close: () -> Unit, up: 
     var has by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { grabFocus(nextFocus) { has } }
     Column(
-        Modifier.fillMaxWidth().onFocusChanged { has = it.hasFocus }.background(Brush.verticalGradient(0f to Color.Transparent, 0.18f to Color(0xE608090D), 1f to C.Bg))
+        Modifier.fillMaxWidth().onFocusChanged { has = it.hasFocus; onHas(it.hasFocus) }.background(Brush.verticalGradient(0f to Color.Transparent, 0.18f to Color(0xE608090D), 1f to C.Bg))
             .padding(top = 44.dp, bottom = 26.dp)
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) false
@@ -477,6 +486,131 @@ private fun PlayerTopInfo(item: Item?, quality: String) {
                 if (endsAt != null) Text("Kết thúc lúc $endsAt", style = MaterialTheme.typography.labelMedium.copy(shadow = shadow), color = Color(0xFFB9B9C6))
             }
         }
+    }
+}
+
+/**
+ * Layer 3 for a series: season tabs (when there are several) and the episodes of the chosen season
+ * as cards with their own still, number, title, synopsis, air date, watched / watching state and
+ * progress. Focus starts on the next episode; ◄ goes back to earlier ones.
+ */
+@UnstableApi
+@Composable
+private fun SeriesPanel(item: Item?, close: () -> Unit, up: () -> Unit, onHas: (Boolean) -> Unit) {
+    val ver by PlayerManager.episodesVersion.collectAsState()
+    val seasons = remember(ver) { PlayerManager.allSeasons() }
+    val curSeason = remember(item) { PlayerManager.seasonOf(item) }
+    var season by remember(ver) { mutableIntStateOf(curSeason ?: seasons.keys.firstOrNull() ?: 1) }
+    val eps = seasons[season].orEmpty()
+    val progress by Library.progress.collectAsState()
+    val curIdx = eps.indexOfFirst { it.key == item?.key }
+    val focusIdx = if (curIdx >= 0) (curIdx + 1).coerceAtMost(eps.lastIndex) else 0
+    val nextFocus = remember { FocusRequester() }
+    var row by remember { mutableIntStateOf(1) }
+    var has by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { grabFocus(nextFocus) { has } }
+    val rowState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = (focusIdx - 1).coerceAtLeast(0))
+    LaunchedEffect(season) { if (season != curSeason) rowState.scrollToItem(0) }
+    val showName = item?.title?.substringBefore(" · ").orEmpty()
+    Column(
+        Modifier.fillMaxWidth().onFocusChanged { has = it.hasFocus; onHas(it.hasFocus) }
+            .background(Brush.verticalGradient(0f to Color.Transparent, 0.16f to Color(0xE608090D), 1f to C.Bg))
+            .padding(top = 40.dp, bottom = 26.dp)
+            .onPreviewKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown) false
+                else when (e.key) {
+                    Key.DirectionUp -> if (row == 0 || seasons.size < 2) { up(); true } else false
+                    Key.DirectionDown -> row == 1
+                    else -> false
+                }
+            }
+    ) {
+        Row(Modifier.padding(horizontal = 48.dp), verticalAlignment = Alignment.Bottom) {
+            Text(showName, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold), color = C.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.width(14.dp))
+            Text("Mùa $season · ${eps.size} tập", style = MaterialTheme.typography.titleSmall, color = C.Text2, modifier = Modifier.padding(bottom = 3.dp))
+        }
+        Spacer(Modifier.height(10.dp))
+        if (seasons.size > 1) {
+            Row(
+                Modifier.onFocusChanged { if (it.hasFocus) row = 0 }.horizontalScroll(androidx.compose.foundation.rememberScrollState())
+                    .padding(horizontal = 48.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                seasons.keys.forEach { s ->
+                    Pill(if (s == 0) "Đặc biệt" else "Mùa $s", { season = s },
+                        Modifier.onFocusChanged { if (it.isFocused) season = s }, selected = s == season,
+                        icon = if (s == season) Icons.Rounded.Check else null)
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+        CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rememberPivot(48.dp)) {
+            androidx.compose.foundation.lazy.LazyRow(
+                Modifier.onFocusChanged { if (it.hasFocus) row = 1 }.focusRestorer(), state = rowState,
+                contentPadding = PaddingValues(horizontal = 48.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                items(eps.size, key = { i -> eps[i].key }) { i ->
+                    val ep = eps[i]
+                    EpisodeCard(
+                        ep, PlayerManager.episodeMeta[ep.key], current = ep.key == item?.key, progress = progress[ep.key],
+                        onClick = { close(); if (ep.key != item?.key) PlayerManager.playEpisode(ep) },
+                        modifier = if (season == (curSeason ?: season) && i == focusIdx || season != curSeason && i == 0) Modifier.focusRequester(nextFocus) else Modifier,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeCard(ep: Item, meta: vn.aio.core.model.Episode?, current: Boolean, progress: vn.aio.core.model.Progress?, onClick: () -> Unit, modifier: Modifier) {
+    var focused by remember { mutableStateOf(false) }
+    val watched = !current && progress != null && progress.fraction >= 0.9f
+    val num = meta?.episode ?: PlayerManager.episodeNumber(ep)
+    val name = meta?.title ?: ep.title.substringAfter(" · ").substringAfter(" ", "")
+    Column(modifier.width(304.dp)) {
+        Surface(
+            onClick = onClick,
+            modifier = Modifier.size(304.dp, 171.dp).onFocusChanged { focused = it.isFocused },
+            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+            colors = ClickableSurfaceDefaults.colors(containerColor = C.Surface2, focusedContainerColor = C.Surface2),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
+            border = ClickableSurfaceDefaults.border(focusedBorder = androidx.tv.material3.Border(androidx.compose.foundation.BorderStroke(3.dp, Color.White), shape = RoundedCornerShape(12.dp))),
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                AsyncImage(meta?.thumb ?: ep.backdrop ?: ep.thumb, name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color(0xCC000000))))
+                when {
+                    current -> Text("Đang xem", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = Color.White,
+                        modifier = Modifier.padding(10.dp).background(C.Accent, RoundedCornerShape(4.dp)).padding(horizontal = 7.dp, vertical = 2.dp))
+                    watched -> Row(Modifier.padding(10.dp).background(Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 7.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Check, null, Modifier.size(14.dp), tint = Color.White)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Đã xem", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = Color.White)
+                    }
+                }
+                if (num != null) Text("TẬP $num", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Black, letterSpacing = 1.sp), color = Color.White,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 12.dp))
+                val f = progress?.fraction ?: 0f
+                if (f > 0.01f && !watched) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color(0x55FFFFFF))) {
+                    Box(Modifier.fillMaxWidth(f.coerceIn(0f, 1f)).fillMaxHeight().background(C.Accent))
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(listOfNotNull(num?.let { "$it." }, name.ifBlank { null }).joinToString(" "),
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = if (focused) Color.White else C.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val sub = listOfNotNull(
+            meta?.released?.let { r -> runCatching { java.time.LocalDate.parse(r).let { "%02d/%02d/%d".format(it.dayOfMonth, it.monthValue, it.year) } }.getOrNull() },
+            progress?.takeIf { !watched && it.fraction > 0.01f && it.dur > 0 }?.let { "còn ${((it.dur - it.pos) / 60_000).coerceAtLeast(1)} phút" },
+        ).joinToString("  ·  ")
+        if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.labelMedium, color = C.Text3, maxLines = 1)
+        val ov = meta?.overview ?: ep.description
+        if (!ov.isNullOrBlank()) Text(ov, style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp), color = C.Text2, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 4.dp))
     }
 }
 

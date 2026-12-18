@@ -72,6 +72,9 @@ import vn.songtv.app.ui.Screen
 // Stream picker (P6/P7)
 // =====================================================================
 
+/** Remembers that this item's source list was skipped once, so coming back shows the list. */
+internal object StreamAuto { var skipFor: String? = null }
+
 /** Lists every source the viewer's providers offer for a movie or episode; playable ones first. */
 @UnstableApi
 @Composable
@@ -89,6 +92,15 @@ fun StreamsScreen(item: Item) {
         val mem = vn.songtv.app.player.TitleMemory.best(item, got)
         list = if (mem == null) sorted else sorted.sortedBy { if (it.first == mem) 0 else 1 }
         remembered = mem
+        // Chosen before for this film / series: play it straight away (subtitles and audio follow
+        // the remembered languages). Back from the player returns here to pick another one.
+        if (mem != null && mem.unsupported == null && !PlayerManager.isYouTube(mem.url) && StreamAuto.skipFor != item.key) {
+            StreamAuto.skipFor = item.key
+            Nav.toast.value = "Phát nguồn đã chọn lần trước · Quay lại để đổi nguồn"
+            vn.songtv.app.data.Prefs.lastSource = mem.source
+            PlayerManager.playStream(item, mem)
+            Nav.go(Screen.Video)
+        } else if (StreamAuto.skipFor == item.key) StreamAuto.skipFor = null
         PlayerManager.streamsFor[item.key] = list!!.map { it.first }
     }
     val first = remember { FocusRequester() }
