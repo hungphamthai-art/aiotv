@@ -527,7 +527,7 @@ private fun VideoOptions(item: Item?, openDrawer: (String) -> Unit, close: () ->
     LaunchedEffect(Unit) { grabFocus(first) { has } }
     Column(
         Modifier.fillMaxWidth().onFocusChanged { has = it.hasFocus }.background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to Color(0xD908090D), 1f to Color(0xF508090D)))
-            .padding(start = 48.dp, end = 48.dp, top = 48.dp, bottom = 26.dp)
+            .padding(top = 48.dp, bottom = 26.dp)
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) false
                 else when (e.key) {
@@ -537,26 +537,26 @@ private fun VideoOptions(item: Item?, openDrawer: (String) -> Unit, close: () ->
                 }
             }
     ) {
-        Text(item?.title ?: "", style = MaterialTheme.typography.headlineSmall.copy(lineHeight = 30.sp), color = C.Text, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Text(item?.title ?: "", style = MaterialTheme.typography.headlineSmall.copy(lineHeight = 30.sp), color = C.Text, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 48.dp))
         Spacer(Modifier.height(4.dp))
-        Text(item?.subtitle() ?: "", style = MaterialTheme.typography.bodyMedium, color = C.Text2, maxLines = 1)
+        Text(item?.subtitle() ?: "", style = MaterialTheme.typography.bodyMedium, color = C.Text2, maxLines = 1, modifier = Modifier.padding(horizontal = 48.dp))
         Spacer(Modifier.height(14.dp))
-        Text("PHÁT", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp), color = C.Text3)
-        Spacer(Modifier.height(6.dp))
-        Row(Modifier.onFocusChanged { if (it.hasFocus) row = 0 }.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("PHÁT", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp), color = C.Text3, modifier = Modifier.padding(horizontal = 48.dp))
+        Spacer(Modifier.height(2.dp))
+        Row(Modifier.onFocusChanged { if (it.hasFocus) row = 0 }.horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 48.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             ActionPills(item, Modifier.focusRequester(first), close)
             var auto by remember { mutableStateOf(Prefs.autoplay) }
             Pill(if (auto) "Tự phát tiếp: Bật" else "Tự phát tiếp: Tắt", { Prefs.autoplay = !Prefs.autoplay; auto = Prefs.autoplay },
                 icon = Icons.Rounded.SkipNext, selected = auto)
         }
         Spacer(Modifier.height(14.dp))
-        Text("ÂM THANH · PHỤ ĐỀ · HÌNH ẢNH", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp), color = C.Text3)
-        Spacer(Modifier.height(6.dp))
-        Row(Modifier.onFocusChanged { if (it.hasFocus) row = 1 }.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("ÂM THANH · PHỤ ĐỀ · HÌNH ẢNH", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp), color = C.Text3, modifier = Modifier.padding(horizontal = 48.dp))
+        Spacer(Modifier.height(2.dp))
+        Row(Modifier.onFocusChanged { if (it.hasFocus) row = 1 }.horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 48.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PlayerOptionPills(openDrawer)
         }
         Spacer(Modifier.height(10.dp))
-        Text("▲ Thanh thời gian   ▼ Tiếp theo & đã xem", style = MaterialTheme.typography.labelMedium, color = C.Text3)
+        Text("▲ Thanh thời gian   ▼ Tiếp theo & đã xem", style = MaterialTheme.typography.labelMedium, color = C.Text3, modifier = Modifier.padding(horizontal = 48.dp))
     }
 }
 
