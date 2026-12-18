@@ -1,22 +1,24 @@
 package vn.songtv.app.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.MarqueeAnimationMode
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -27,24 +29,26 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Landscape
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.SelfImprovement
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -52,7 +56,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,8 +63,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
@@ -70,24 +71,24 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.util.UnstableApi
@@ -103,27 +104,47 @@ import vn.aio.core.data.Media
 import vn.aio.core.designsystem.C
 import vn.aio.core.designsystem.Loading
 import vn.aio.core.designsystem.thumbFor
-import vn.aio.core.designsystem.Pill
+import vn.aio.core.model.Item
 import vn.aio.core.model.LyricLine
 import vn.aio.core.model.formatDuration
 import vn.songtv.app.MainActivity
 import vn.songtv.app.data.Prefs
+import vn.songtv.app.music.AlbumStory
+import vn.songtv.app.music.AmbientBackdrop
+import vn.songtv.app.music.AmbientClock
+import vn.songtv.app.music.ArtworkAnalyzer
+import vn.songtv.app.music.Fx
+import vn.songtv.app.music.LyricsStage
+import vn.songtv.app.music.MusicMood
+import vn.songtv.app.music.QueuePanel
+import vn.songtv.app.music.SceneLibrary
+import vn.songtv.app.music.SettingsCenter
+import vn.songtv.app.music.VinylRecord
+import vn.songtv.app.music.Visualizer
+import vn.songtv.app.music.layoutName
+import vn.songtv.app.music.modeName
+import vn.songtv.app.music.sourceName
+import vn.songtv.app.music.vinylDegPerSec
 import vn.songtv.app.player.AudioSpectrum
 import vn.songtv.app.player.MusicTheme
 import vn.songtv.app.player.PlayerManager
 import vn.songtv.app.ui.Nav
 import vn.songtv.app.ui.Screen
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.random.Random
 
 /**
- * NEXORA Now Playing. Left: the record (artwork sleeve with a vinyl disc that spins up and slows
- * down with play / pause), the title (marquee when it is too long), seek bar, the real-audio
- * spectrum and controls. Right: synced lyrics, the queue, or nothing (artwork mode).
- * Colours follow the artwork (MusicTheme) with a slow crossfade; the background is the blurred
- * artwork plus two slow light fields and drifting motes, pulsed by the measured bass.
- * All motion runs from one frame clock in the draw phase; "Mượt nhất" / settings turn it down.
+ * NEXORA Now Playing — a cinematic listening space.
+ *
+ * Layers, back to front: the GPU ambient scene chosen for the song (mood from title / artist /
+ * artwork labels / measured tempo, or the viewer's pick), artwork light, particles; then the
+ * layout (record, title, lyrics, visualizer); then the controls, which hide after a few seconds
+ * of playing (any key brings them back); panels (settings, scenes, info, queue) on top.
+ *
+ * Remote, with the controls hidden: OK shows them, hold OK opens the settings, ◄/► seek 10 s,
+ * ▲/▼ show the controls. Back closes a panel first, then leaves. After some minutes without a
+ * key the ambient screensaver (clock + small artwork) takes over; any key returns.
+ *
+ * All motion runs off one frame clock read only while drawing, so the layout itself is not
+ * recomposed every frame; the scene renders on its own thread.
  */
 @UnstableApi
 @Composable
@@ -136,347 +157,398 @@ fun NowPlayingScreen() {
     val repeat by PlayerManager.repeat.collectAsState()
     val favs by Library.favorites.collectAsState()
     val auto by MusicTheme.current.collectAsState()
+    val sleepAt by PlayerManager.sleepAt.collectAsState()
     val cur = item ?: run { Loading(); return }
     val fav = favs.any { it.key == cur.key }
     val art = cur.thumb ?: thumbFor(cur, true)
 
-    // Theme: from artwork (or fixed / locked), crossfaded slowly.
+    // Colours from the artwork, crossfaded slowly.
     LaunchedEffect(art) { MusicTheme.update(ctx, art) }
     val target = remember(auto, Prefs.musicTheme, Prefs.musicLocked?.toList()) { MusicTheme.effective() }
-    val accent by animateColorAsState(target.accent, tween(1200), label = "a")
-    val second by animateColorAsState(target.second, tween(1200), label = "s")
-    val base by animateColorAsState(target.base, tween(1200), label = "b")
+    val accent by animateColorAsState(target.accent, tween(1400), label = "a")
+    val second by animateColorAsState(target.second, tween(1400), label = "s")
+    val base by animateColorAsState(target.base, tween(1400), label = "b")
 
     val lite = Prefs.perfMode >= 2
-    val motion = !lite && Prefs.musicBgAnim
-    val vis = Prefs.visualizer && !lite
-    DisposableEffect(vis) { if (vis) AudioSpectrum.acquire(); onDispose { if (vis) AudioSpectrum.release() } }
+    DisposableEffect(Unit) { AudioSpectrum.acquire(); onDispose { AudioSpectrum.release() } }
     DisposableEffect(Unit) { MainActivity.current?.keepScreenOn(true); onDispose { MainActivity.current?.keepScreenOn(false) } }
 
-    // One frame clock for vinyl, background, spectrum.
+    // One frame clock (read only in draw blocks) and the record's angle: it spins up and slows
+    // down like a turntable.
     var clock by remember { mutableLongStateOf(0L) }
     var angle by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         var last = 0L; var speed = 0f
         while (true) withFrameNanos { t ->
             val dt = if (last == 0L) 0f else ((t - last) / 1e9f).coerceAtMost(0.1f); last = t
-            // Spins up / slows down like a turntable (~1.5 s), 33⅓ rpm = 200°/s.
-            val goal = if (PlayerManager.exo.isPlaying && Prefs.vinyl && !lite) 200f else 0f
-            speed += (goal - speed) * (dt * 1.6f).coerceAtMost(1f)
+            val goal = if (PlayerManager.exo.isPlaying && Prefs.vinyl) vinylDegPerSec() else 0f
+            speed += (goal - speed) * (dt * 1.4f).coerceAtMost(1f)
             angle = (angle + speed * dt) % 360f
             AudioSpectrum.frame(t, PlayerManager.exo.isPlaying)
             clock = t
         }
     }
+    val clockFn = { clock }
 
     var pos by remember { mutableLongStateOf(0L) }
     var dur by remember { mutableLongStateOf(0L) }
     LaunchedEffect(cur.key) {
+        AudioSpectrum.resetTempo()
         while (true) {
             pos = PlayerManager.exo.currentPosition
             dur = PlayerManager.exo.duration.takeIf { it > 0 } ?: (cur.duration * 1000)
-            delay(200)
+            delay(250)
         }
     }
     var lyrics by remember(cur.key) { mutableStateOf<List<LyricLine>?>(null) }
     var lyricsLoading by remember(cur.key) { mutableStateOf(true) }
     LaunchedEffect(cur.key) {
         lyricsLoading = true
-        lyrics = if (Prefs.lyricsOn) runCatching { Media.lyrics(cur) }.getOrNull() else null
+        lyrics = lyricsForTest?.invoke(cur) ?: if (Prefs.lyricsOn) runCatching { Media.lyrics(cur) }.getOrNull() else null
         lyricsLoading = false
-        // Fetch the next song's lyrics ahead, so they show at once when it starts.
-        if (Prefs.lyricsOn) PlayerManager.queue.value.getOrNull(PlayerManager.index.value + 1)?.let { n ->
-            kotlinx.coroutines.delay(3000); runCatching { Media.lyrics(n) }
+        if (Prefs.lyricsOn) PlayerManager.queue.value.getOrNull(PlayerManager.index.value + 1)?.let { n -> delay(3000); runCatching { Media.lyrics(n) } }
+    }
+    // What the artwork shows (on-device), then the song's mood and scene.
+    var labels by remember(art) { mutableStateOf<List<Pair<String, Float>>>(emptyList()) }
+    LaunchedEffect(art) { labels = ArtworkAnalyzer.labels(ctx, art) }
+    val reading = remember(cur.key, labels, Prefs.sceneMode, Prefs.chillMode, Prefs.sceneFavs, Prefs.moodOverrides, auto) {
+        MusicMood.read(cur, labels, AudioSpectrum.bpm)
+    }
+    var previewScene by remember { mutableStateOf<String?>(null) }
+    // Sleep: the last five minutes dim the screen and slow everything down.
+    var dim by remember { mutableFloatStateOf(1f) }
+    LaunchedEffect(sleepAt) {
+        while (sleepAt != null) {
+            val left = (sleepAt!! - System.currentTimeMillis()).coerceAtLeast(0)
+            dim = if (left < 300_000) 0.35f + 0.65f * left / 300_000f else 1f
+            delay(1000)
+        }
+        dim = 1f
+    }
+    val sceneId = previewScene ?: if (dim < 0.7f) "galaxy" else reading.sceneId
+
+    // ---- screen state ----
+    val layout = Prefs.npLayout
+    var controls by remember { mutableStateOf(true) }
+    var panel by remember { mutableStateOf<String?>(null) }
+    var saver by remember { mutableStateOf(false) }
+    var lastInput by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var seekHint by remember { mutableLongStateOf(0L) }
+    val playFocus = remember { FocusRequester() }
+    val stage = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(150); runCatching { playFocus.requestFocus() } }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1000)
+            val idle = System.currentTimeMillis() - lastInput
+            if (controls && panel == null && PlayerManager.exo.isPlaying && idle > 7000) { controls = false; runCatching { stage.requestFocus() } }
+            if (!saver && panel == null && Prefs.screensaverMin > 0 && idle > Prefs.screensaverMin * 60_000L) { saver = true; controls = false; runCatching { stage.requestFocus() } }
         }
     }
-    var side by remember { mutableStateOf(Prefs.musicScreen) }
-    val playFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { delay(150); runCatching { playFocus.requestFocus() } }
+    LaunchedEffect(controls) { if (controls) { delay(60); runCatching { playFocus.requestFocus() } } }
+    androidx.activity.compose.BackHandler(panel != null) { panel = null; previewScene = null; controls = true }
+    var okDown by remember { mutableStateOf(false) }
+    var longFired by remember { mutableStateOf(false) }
 
-    Box(Modifier.fillMaxSize().background(base)) {
-        // Background: blurred artwork + light fields + motes (bass-reactive when real audio is measured).
-        AsyncImage(art, null, contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().alpha(if (android.os.Build.VERSION.SDK_INT >= 31) 0.38f else 0.12f)
-                .then(if (android.os.Build.VERSION.SDK_INT >= 31) Modifier.blur(70.dp) else Modifier))
-        val motes = remember { val r = Random(3); List(34) { floatArrayOf(r.nextFloat(), r.nextFloat(), 0.6f + r.nextFloat() * 1.8f, 0.01f + r.nextFloat() * 0.03f, r.nextFloat() * 6.28f) } }
-        Canvas(Modifier.fillMaxSize()) {
-            val t = clock / 1e9f
-            val w = size.width; val h = size.height
-            val bass = AudioSpectrum.bass
-            val drift = if (motion) t else 0f
-            val c1 = Offset(w * (0.28f + 0.06f * sin(drift * 0.11f)), h * (0.45f + 0.08f * cos(drift * 0.09f)))
-            val c2 = Offset(w * (0.78f + 0.05f * cos(drift * 0.07f)), h * (0.30f + 0.10f * sin(drift * 0.13f)))
-            val r1 = w * (0.42f + 0.06f * bass)
-            drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = 0.32f + 0.25f * bass), Color.Transparent), c1, r1), r1, c1)
-            drawCircle(Brush.radialGradient(listOf(second.copy(alpha = 0.22f), Color.Transparent), c2, w * 0.38f), w * 0.38f, c2)
-            drawRect(Brush.horizontalGradient(listOf(base.copy(alpha = 0.55f), base.copy(alpha = 0.25f), base.copy(alpha = 0.75f))))
-            if (motion) for (m in motes) {
-                val y = ((m[1] - t * m[3]) % 1f + 1f) % 1f
-                val x = m[0] * w + sin(t * 0.6f + m[4]) * 8.dp.toPx()
-                drawCircle(if (m[2] > 1.8f) second else accent, m[2] * density * (1f + bass * 0.6f), Offset(x, y * h), alpha = 0.35f)
-            }
+    Box(
+        Modifier.fillMaxSize().background(Color.Black)
+            .onPreviewKeyEvent { e ->
+                lastInput = System.currentTimeMillis()
+                if (saver) { if (e.type == KeyEventType.KeyUp) { saver = false; controls = true }; return@onPreviewKeyEvent true }
+                if (controls || panel != null) return@onPreviewKeyEvent false
+                val center = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+                when {
+                    center && e.type == KeyEventType.KeyDown -> {
+                        if (e.nativeKeyEvent.repeatCount == 0) { okDown = true; longFired = false }
+                        else if (!longFired && e.nativeKeyEvent.repeatCount >= 1) { longFired = true; panel = "settings" }
+                        true
+                    }
+                    center && e.type == KeyEventType.KeyUp -> { if (okDown && !longFired) controls = true; okDown = false; true }
+                    e.type != KeyEventType.KeyDown -> false
+                    e.key == Key.DirectionLeft -> { PlayerManager.exo.seekBack(); seekHint = System.currentTimeMillis(); true }
+                    e.key == Key.DirectionRight -> { PlayerManager.exo.seekForward(); seekHint = System.currentTimeMillis(); true }
+                    e.key == Key.DirectionUp || e.key == Key.DirectionDown -> { controls = true; true }
+                    else -> false
+                }
+            },
+    ) {
+        AmbientBackdrop(sceneId, art, accent, second, base, clockFn, if (saver) 0.75f * dim else dim, lite)
+        if (Fx.vis == "glow") Visualizer("glow", accent, second, clockFn, Modifier.fillMaxSize())
+        // Focus sink while the controls are hidden.
+        Box(Modifier.size(1.dp).focusRequester(stage).focusable())
+
+        if (saver) { Screensaver(cur, art, accent); return@Box }
+
+        val bottomPad by animateDpAsState(if (controls) 132.dp else 28.dp, tween(400), label = "bp")
+        val center = layout == "center"
+        // Under the record there is room for two lines; with the controls up, one.
+        val effMode = Prefs.lyricsMode.let { m -> if (center && m != "none") (if (controls) "minimal" else if (m == "karaoke" || m == "full") "cinematic" else m) else m }
+        val vinylSize = when (Prefs.vinylSize) { 0 -> 0.8f; 2 -> 1.15f; else -> 1f }
+        val ring = Fx.vis == "ring"
+        @Composable fun strip(w: Dp) { if (Fx.vis != "ring" && Fx.vis != "glow" && Fx.vis != "off") Visualizer(Fx.vis, accent, second, clockFn, Modifier.width(w).height(54.dp)) }
+        @Composable fun record(s: Dp) {
+            if (Prefs.vinyl) VinylRecord(art, accent, second, s * vinylSize, { angle }, clockFn, playing, ring)
+            else Cover(art, accent, s * vinylSize)
         }
 
-        Row(Modifier.fillMaxSize().padding(horizontal = 52.dp, vertical = 30.dp), verticalAlignment = Alignment.CenterVertically) {
-            val artMode = side == "art"
-            Column(Modifier.width(if (artMode) 860.dp else 410.dp).fillMaxHeight(), verticalArrangement = Arrangement.Center,
-                horizontalAlignment = if (artMode) Alignment.CenterHorizontally else Alignment.Start) {
-                Record(art, accent, { angle }, if (artMode) 230.dp else 196.dp, Prefs.vinyl && !lite)
-                Spacer(Modifier.height(16.dp))
-                vn.aio.core.designsystem.PingPongText(cur.title, MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), Modifier.width(if (artMode) 520.dp else 400.dp), color = Color.White)
-                Text(cur.author, style = MaterialTheme.typography.titleMedium, color = C.Text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(12.dp))
-                SeekBar(pos, dur, accent, Modifier.width(if (artMode) 520.dp else 390.dp))
-                if (vis) Spectrum(accent, second, { clock }, Modifier.width(if (artMode) 520.dp else 390.dp).padding(top = 6.dp))
-                Spacer(Modifier.height(10.dp))
-                // Big-cover mode: everything on one row, so the buttons (and the way back to lyrics /
-                // queue) always stay on screen.
-                @Composable fun secondary() {
-                    MusicButton(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Thích", accent, { Library.toggleFavorite(cur) }, size = 44.dp, active = fav)
-                    MusicButton(Icons.Rounded.Lyrics, "Lời", accent, { side = "lyrics"; Prefs.musicScreen = "lyrics" }, size = 44.dp, active = side == "lyrics")
-                    MusicButton(Icons.AutoMirrored.Rounded.QueueMusic, "Hàng chờ", accent, { side = "queue"; Prefs.musicScreen = "queue" }, size = 44.dp, active = side == "queue")
-                    MusicButton(Icons.Rounded.Album, "Ảnh bìa", accent, { side = if (side == "art") "lyrics" else "art"; Prefs.musicScreen = side }, size = 44.dp, active = side == "art")
-                    MusicButton(Icons.Rounded.Videocam, "Xem video", accent, { PlayerManager.setAudioOnly(false); Nav.go(Screen.Video) }, size = 44.dp)
+        AnimatedContent(layout, transitionSpec = { fadeIn(tween(500)) togetherWith fadeOut(tween(300)) }, label = "layout") { lay ->
+            when (lay) {
+                "split" -> Row(Modifier.fillMaxSize().padding(start = 44.dp, end = 36.dp, top = 24.dp, bottom = bottomPad), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.width(380.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        record(230.dp)
+                        Spacer(Modifier.height(6.dp))
+                        TitleBlock(cur, reading, accent, true, 360.dp)
+                        strip(320.dp)
+                    }
+                    Spacer(Modifier.width(30.dp))
+                    LyricsStage(lyrics, lyricsLoading, Prefs.lyricsMode, accent, reading.mood, reading.genre, false, clockFn, Modifier.weight(1f).fillMaxHeight())
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MusicButton(Icons.Rounded.Shuffle, "Trộn", accent, { PlayerManager.shuffleQueue(); Nav.toast.value = "Đã trộn hàng chờ" })
-                    MusicButton(Icons.Rounded.SkipPrevious, "Bài trước", accent, { PlayerManager.previous() }, size = 52.dp)
-                    MusicButton(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Tạm dừng" else "Phát", accent,
-                        { PlayerManager.togglePlay() }, Modifier.focusRequester(playFocus), size = 66.dp, primary = true)
-                    MusicButton(Icons.Rounded.SkipNext, "Bài sau", accent, { PlayerManager.next() }, size = 52.dp)
-                    MusicButton(if (repeat == 2) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, "Lặp", accent, { PlayerManager.cycleRepeat() }, active = repeat > 0)
-                    if (artMode) { Spacer(Modifier.width(18.dp)); secondary() }
+                "floating" -> Box(Modifier.fillMaxSize().padding(bottom = bottomPad)) {
+                    Row(Modifier.align(Alignment.TopStart).padding(start = 44.dp, top = 30.dp), verticalAlignment = Alignment.CenterVertically) {
+                        AsyncImage(art, null, contentScale = ContentScale.Crop, modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)))
+                        Column(Modifier.padding(start = 14.dp)) { TitleBlock(cur, reading, accent, false, 420.dp, small = true) }
+                    }
+                    if (Prefs.ambientClock) AmbientClock(Modifier.align(Alignment.TopEnd).padding(end = 44.dp, top = 26.dp), big = false)
+                    LyricsStage(lyrics, lyricsLoading, if (Prefs.lyricsMode == "full") "karaoke" else Prefs.lyricsMode, accent, reading.mood, reading.genre, true, clockFn,
+                        Modifier.fillMaxSize().padding(horizontal = 90.dp, vertical = 90.dp), big = true, scale = 1.12f)
+                    Box(Modifier.align(Alignment.BottomCenter)) { strip(520.dp) }
                 }
-                if (!artMode) {
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { secondary() }
-                }
-                if (loading || error != null) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(error ?: "Đang tải…", style = MaterialTheme.typography.bodySmall, color = if (error != null) C.Live else C.Text2, maxLines = 2)
-                }
-            }
-            if (!artMode) {
-                Spacer(Modifier.width(36.dp))
-                Box(Modifier.weight(1f).fillMaxHeight()) {
-                    AnimatedContent(side, transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(160)) }, label = "side") { s ->
-                        if (s == "queue") MusicQueue(accent) else MusicLyrics(lyrics, lyricsLoading, pos, accent)
+                "gallery" -> Row(Modifier.fillMaxSize().padding(start = 60.dp, end = 48.dp, top = 24.dp, bottom = bottomPad), verticalAlignment = Alignment.CenterVertically) {
+                    GalleryArt(art, accent, clockFn)
+                    Spacer(Modifier.width(44.dp))
+                    Column(Modifier.weight(1f)) {
+                        TitleBlock(cur, reading, accent, false, 460.dp)
+                        Spacer(Modifier.height(10.dp))
+                        strip(420.dp)
+                        LyricsStage(lyrics, lyricsLoading, if (Prefs.lyricsMode == "none") "none" else "minimal", accent, reading.mood, reading.genre, false, clockFn,
+                            Modifier.fillMaxWidth().height(110.dp), scale = 1.1f)
                     }
                 }
-            }
-        }
-    }
-}
-
-/** Artwork sleeve with a record sliding out of it; the record spins ([angle] read in draw only). */
-@Composable
-private fun Record(art: String?, accent: Color, angle: () -> Float, size: androidx.compose.ui.unit.Dp, vinyl: Boolean) {
-    Box(Modifier.width(if (vinyl) size * 1.42f else size).height(size)) {
-        if (vinyl) Box(Modifier.size(size * 0.96f).offset(x = size * 0.44f, y = size * 0.02f).graphicsLayer { rotationZ = angle() }) {
-            Canvas(Modifier.fillMaxSize()) {
-                val r = this.size.minDimension / 2; val c = center
-                drawCircle(Brush.radialGradient(listOf(Color(0xFF1A1A1E), Color(0xFF08080A)), c, r), r, c)
-                var g = r * 0.97f
-                while (g > r * 0.36f) { drawCircle(Color.White.copy(alpha = 0.045f), g, c, style = Stroke(0.7f * density)); g -= 2.6f * density }
-                drawCircle(accent.copy(alpha = 0.9f), r * 0.34f, c)
-            }
-            // Label = the artwork, turning with the record.
-            AsyncImage(art, null, contentScale = ContentScale.Crop, modifier = Modifier.align(Alignment.Center).size(size * 0.96f * 0.6f).clip(CircleShape))
-            Box(Modifier.align(Alignment.Center).size(size * 0.06f).background(Color(0xFF08080A), CircleShape))
-        }
-        // Fixed light on the record (does not turn): the sheen of a real turntable.
-        if (vinyl) Canvas(Modifier.size(size * 0.96f).offset(x = size * 0.44f, y = size * 0.02f)) {
-            val r = this.size.minDimension / 2
-            drawArc(Brush.sweepGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.10f), Color.Transparent, Color.Transparent, Color.White.copy(alpha = 0.07f), Color.Transparent), center),
-                0f, 360f, true, alpha = 1f)
-            drawCircle(accent.copy(alpha = 0.18f), r, center, style = Stroke(1.5f * density))
-        }
-        AsyncImage(art, null, contentScale = ContentScale.Crop,
-            modifier = Modifier.size(size).clip(RoundedCornerShape(14.dp)).background(Color.Black))
-    }
-}
-
-/** Title that scrolls only when it does not fit, with soft fades at both edges. */
-@Composable
-private fun MarqueeText(text: String, style: TextStyle, modifier: Modifier) {
-    BoxWithConstraints(modifier) {
-        val measurer = rememberTextMeasurer()
-        val maxPx = with(LocalDensity.current) { maxWidth.toPx() }
-        val overflow = remember(text, style, maxPx) { measurer.measure(text, style, maxLines = 1).size.width > maxPx }
-        if (!overflow) Text(text, style = style, maxLines = 1)
-        else Text(
-            text, style = style, maxLines = 1,
-            modifier = Modifier.fillMaxWidth()
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                .drawWithContent {
-                    drawContent()
-                    val f = 24.dp.toPx() / size.width
-                    drawRect(Brush.horizontalGradient(0f to Color.Transparent, f to Color.Black, 1f - f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn)
+                "ambient" -> Box(Modifier.fillMaxSize().padding(bottom = bottomPad)) {
+                    if (Prefs.ambientClock) AmbientClock(Modifier.align(Alignment.TopEnd).padding(end = 52.dp, top = 34.dp), big = false)
+                    Row(Modifier.align(Alignment.BottomStart).padding(start = 52.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        AsyncImage(art, null, contentScale = ContentScale.Crop, modifier = Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)))
+                        Column(Modifier.padding(start = 12.dp)) { TitleBlock(cur, reading, accent, false, 420.dp, small = true) }
+                    }
+                    if (Prefs.lyricsMode != "none") LyricsStage(lyrics, lyricsLoading, "minimal", accent, reading.mood, reading.genre, true, clockFn,
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(120.dp).padding(horizontal = 160.dp, vertical = 8.dp).offset(y = (-70).dp))
                 }
-                // Stable key: recomposition does not restart it; same text keeps its position.
-                .basicMarquee(iterations = Int.MAX_VALUE, animationMode = MarqueeAnimationMode.Immediately, initialDelayMillis = 1500, repeatDelayMillis = 2000, velocity = 36.dp),
-        )
+                else -> Column(Modifier.fillMaxSize().padding(top = 18.dp, bottom = bottomPad), horizontalAlignment = Alignment.CenterHorizontally) {
+                    record(205.dp)
+                    TitleBlock(cur, reading, accent, true, 620.dp)
+                    strip(440.dp)
+                    LyricsStage(lyrics, lyricsLoading, effMode, accent, reading.mood, reading.genre, true, clockFn,
+                        Modifier.fillMaxWidth(0.84f).weight(1f), scale = 0.72f)
+                }
+            }
+        }
+
+        // Seek hint while the controls are hidden.
+        val showSeek = !controls && System.currentTimeMillis() - seekHint < 1500
+        LaunchedEffect(seekHint) { if (seekHint > 0) delay(1600) }
+        if (showSeek) Text("${formatDuration(PlayerManager.exo.currentPosition / 1000).ifEmpty { "0:00" }} / ${formatDuration(dur / 1000)}",
+            style = MaterialTheme.typography.titleMedium, color = Color.White,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp).background(Color(0x99000000), RoundedCornerShape(20.dp)).padding(horizontal = 16.dp, vertical = 6.dp))
+
+        AnimatedVisibility(controls && panel == null, Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn(tween(300)) + slideInVertically(tween(400)) { it / 2 }, exit = fadeOut(tween(400)) + slideOutVertically(tween(450)) { it / 2 }) {
+            Controls(cur, playing, fav, repeat, accent, pos, dur, loading, error, sleepAt, playFocus, onPanel = { panel = it })
+        }
+
+        AnimatedVisibility(panel != null, enter = fadeIn(tween(250)) + slideInHorizontally(tween(320)) { it / 6 }, exit = fadeOut(tween(200)) + slideOutHorizontally(tween(250)) { it / 6 }) {
+            when (panel) {
+                "settings" -> SettingsCenter(openScenes = { panel = "scenes" })
+                "scenes" -> SceneLibrary(if (Prefs.sceneMode == "auto" || Prefs.sceneMode == "random") Prefs.sceneMode else Prefs.sceneMode, { previewScene = it }, { panel = null; previewScene = null; controls = true })
+                "story" -> AlbumStory(cur, reading, labels)
+                "queue" -> QueuePanel(accent)
+                else -> {}
+            }
+        }
     }
 }
 
-/** Seek bar: focus it and press ◄ / ► to seek 10 s; it thickens and shows a knob while focused. */
+/** Screenshot tests only: lyrics without the network. */
+internal var lyricsForTest: ((Item) -> List<LyricLine>?)? = null
+
+/** Title (fades + slides in on a new song), artist, and a small line of what is really known. */
+@UnstableApi
+@Composable
+private fun TitleBlock(cur: Item, reading: MusicMood.Reading, accent: Color, centered: Boolean, width: Dp, small: Boolean = false) {
+    AnimatedContent(cur.key, transitionSpec = {
+        (fadeIn(tween(600, 150)) + slideInVertically(tween(600, 150)) { it / 3 }) togetherWith (fadeOut(tween(300)) + slideOutVertically(tween(300)) { -it / 4 })
+    }, label = "title") { _ ->
+        Column(Modifier.width(width), horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start) {
+            val fam = when (reading.genre) { vn.songtv.app.music.Genre.JAZZ, vn.songtv.app.music.Genre.BALLAD -> FontFamily.Serif; else -> FontFamily.SansSerif }
+            val wt = when (reading.mood) { vn.songtv.app.music.Mood.ENERGETIC, vn.songtv.app.music.Mood.DARK -> FontWeight.Bold; vn.songtv.app.music.Mood.CHILL, vn.songtv.app.music.Mood.DREAMY, vn.songtv.app.music.Mood.PEACEFUL -> FontWeight.Medium; else -> FontWeight.SemiBold }
+            val title = TextStyle(fontFamily = fam, fontWeight = wt, fontSize = if (small) 19.sp else 28.sp, color = Color(0xFFFFFBF4),
+                shadow = Shadow(accent.copy(alpha = 0.55f), Offset(0f, 0f), 22f), textAlign = if (centered) TextAlign.Center else TextAlign.Start)
+            Box(Modifier.fillMaxWidth(), contentAlignment = if (centered) Alignment.Center else Alignment.CenterStart) {
+                vn.aio.core.designsystem.PingPongText(cur.title, title, Modifier, color = Color(0xFFFFFBF4))
+            }
+            Text(cur.author, style = TextStyle(fontSize = if (small) 14.sp else 17.sp, fontWeight = FontWeight.Normal), color = Color.White.copy(alpha = 0.72f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!small) {
+                val bpm = AudioSpectrum.bpm
+                val meta = listOfNotNull(sourceName(cur), cur.year, reading.mood.vi + if (Prefs.chillMode) " · Chill" else "", if (bpm > 0) "${bpm.toInt()} BPM" else null).joinToString("  ·  ")
+                Text(meta.uppercase(), style = TextStyle(fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Medium), color = accent.copy(alpha = 0.85f),
+                    modifier = Modifier.padding(top = 3.dp))
+            }
+        }
+    }
+}
+
+/** Plain artwork when the record is turned off. */
+@Composable
+private fun Cover(art: String?, accent: Color, size: Dp) {
+    Box(Modifier.size(size * 1.1f), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(size).background(Brush.radialGradient(listOf(accent.copy(alpha = 0.45f), Color.Transparent)), CircleShape))
+        androidx.compose.animation.Crossfade(art, animationSpec = tween(700), label = "cover") { a ->
+            AsyncImage(a, null, contentScale = ContentScale.Crop, modifier = Modifier.size(size).clip(RoundedCornerShape(16.dp)))
+        }
+    }
+}
+
+/** Album Gallery: big artwork with a halo that breathes with the bass and a soft reflection. */
+@UnstableApi
+@Composable
+private fun GalleryArt(art: String?, accent: Color, clock: () -> Long) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(360.dp)) {
+                clock()
+                val b = AudioSpectrum.bass
+                drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = 0.35f + 0.3f * b), Color.Transparent)), size.minDimension / 2)
+            }
+            androidx.compose.animation.Crossfade(art, animationSpec = tween(700), label = "gal") { a ->
+                AsyncImage(a, null, contentScale = ContentScale.Crop, modifier = Modifier.size(290.dp).clip(RoundedCornerShape(18.dp)))
+            }
+        }
+        // Reflection: the cover mirrored, fading out downwards.
+        Box(Modifier.padding(top = 6.dp).size(290.dp, 80.dp).graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.32f), Color.Transparent)), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+            }) {
+            AsyncImage(art, null, contentScale = ContentScale.Crop,
+                modifier = Modifier.size(290.dp).clip(RoundedCornerShape(18.dp)).graphicsLayer { scaleY = -1f })
+        }
+    }
+}
+
+@UnstableApi
+@Composable
+private fun Screensaver(cur: Item, art: String?, accent: Color) {
+    Box(Modifier.fillMaxSize()) {
+        AmbientClock(Modifier.align(Alignment.CenterStart).padding(start = 70.dp), big = true)
+        Row(Modifier.align(Alignment.BottomStart).padding(start = 70.dp, bottom = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            AsyncImage(art, null, contentScale = ContentScale.Crop, modifier = Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)))
+            Column(Modifier.padding(start = 14.dp)) {
+                Text(cur.title, style = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Medium), color = Color.White.copy(alpha = 0.85f), maxLines = 1)
+                Text(cur.author, style = TextStyle(fontSize = 14.sp), color = accent.copy(alpha = 0.8f), maxLines = 1)
+            }
+        }
+    }
+}
+
+@UnstableApi
+@Composable
+private fun Controls(
+    cur: Item, playing: Boolean, fav: Boolean, repeat: Int, accent: Color, pos: Long, dur: Long, loading: Boolean, error: String?,
+    sleepAt: Long?, playFocus: FocusRequester, onPanel: (String) -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xAA000000), Color(0xDD000000))))
+            .padding(start = 48.dp, end = 48.dp, top = 26.dp, bottom = 16.dp),
+    ) {
+        SeekBar(pos, dur, accent, Modifier.fillMaxWidth())
+        if (loading || error != null) Text(error ?: "Đang tải…", style = MaterialTheme.typography.bodySmall, color = if (error != null) C.Live else C.Text2, maxLines = 1)
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            MusicButton(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Thích", accent, { Library.toggleFavorite(cur) }, active = fav)
+            MusicButton(Icons.Rounded.Shuffle, "Trộn", accent, { PlayerManager.shuffleQueue(); Nav.toast.value = "Đã trộn hàng chờ" })
+            MusicButton(Icons.Rounded.SkipPrevious, "Bài trước", accent, { PlayerManager.previous() }, size = 50.dp)
+            MusicButton(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Tạm dừng" else "Phát", accent,
+                { PlayerManager.togglePlay() }, Modifier.focusRequester(playFocus), size = 62.dp, primary = true)
+            MusicButton(Icons.Rounded.SkipNext, "Bài sau", accent, { PlayerManager.next() }, size = 50.dp)
+            MusicButton(if (repeat == 2) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, when (repeat) { 1 -> "Lặp tất cả"; 2 -> "Lặp một bài"; else -> "Lặp" }, accent, { PlayerManager.cycleRepeat() }, active = repeat > 0)
+            Spacer(Modifier.weight(1f))
+            MusicButton(Icons.Rounded.Lyrics, "Lời: ${modeName(Prefs.lyricsMode)}", accent, {
+                val l = listOf("karaoke", "cinematic", "floating", "full", "minimal", "none")
+                Prefs.lyricsMode = l[(l.indexOf(Prefs.lyricsMode) + 1) % l.size]; Nav.toast.value = "Lời: ${modeName(Prefs.lyricsMode)}"
+            })
+            MusicButton(Icons.Rounded.Dashboard, "Bố cục", accent, {
+                val l = listOf("center", "split", "floating", "gallery", "ambient")
+                Prefs.npLayout = l[(l.indexOf(Prefs.npLayout) + 1) % l.size]; Nav.toast.value = "Bố cục: ${layoutName(Prefs.npLayout)}"
+            })
+            MusicButton(Icons.Rounded.Landscape, "Cảnh nền", accent, { onPanel("scenes") })
+            MusicButton(Icons.Rounded.SelfImprovement, "Chill", accent, {
+                Prefs.chillMode = !Prefs.chillMode; Nav.toast.value = if (Prefs.chillMode) "Đã bật Chill: cảnh dịu, hiệu ứng nhẹ, chữ mềm" else "Đã tắt Chill"
+            }, active = Prefs.chillMode)
+            val left = sleepAt?.let { ((it - System.currentTimeMillis()) / 60_000).coerceAtLeast(1) }
+            MusicButton(Icons.Rounded.Bedtime, if (left != null) "Còn $left phút" else "Hẹn giờ ngủ", accent, {
+                val steps = listOf(0, 15, 30, 45, 60, 90)
+                val next = steps.firstOrNull { it > (left ?: 0) } ?: 0
+                PlayerManager.setSleep(next)
+                Nav.toast.value = if (next == 0) "Đã tắt hẹn giờ" else "Tắt nhạc sau $next phút (giảm dần âm lượng và độ sáng)"
+            }, active = left != null)
+            MusicButton(Icons.AutoMirrored.Rounded.QueueMusic, "Hàng chờ", accent, { onPanel("queue") })
+            MusicButton(Icons.Rounded.Info, "Thông tin", accent, { onPanel("story") })
+            MusicButton(Icons.Rounded.Tune, "Tùy chỉnh", accent, { onPanel("settings") })
+            MusicButton(Icons.Rounded.Videocam, "Xem video", accent, { PlayerManager.setAudioOnly(false); Nav.go(Screen.Video) })
+        }
+    }
+}
+
+/** Seek bar: focus it and press ◄ / ► to seek 10 s. */
 @UnstableApi
 @Composable
 private fun SeekBar(pos: Long, dur: Long, accent: Color, modifier: Modifier) {
     var focused by remember { mutableStateOf(false) }
     val f = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
-    val thick by animateFloatAsState(if (focused) 8f else 4f, tween(160), label = "t")
-    Column(modifier) {
+    val thick by animateFloatAsState(if (focused) 7f else 3.5f, tween(160), label = "t")
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(formatDuration(pos / 1000).ifEmpty { "0:00" }, style = MaterialTheme.typography.labelMedium, color = C.Text2, modifier = Modifier.width(52.dp))
         Box(
-            Modifier.fillMaxWidth().height(22.dp).onFocusChanged { focused = it.isFocused }
+            Modifier.weight(1f).height(22.dp).onFocusChanged { focused = it.isFocused }
                 .onKeyEvent { e ->
                     if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
-                    when (e.key) {
-                        Key.DirectionLeft -> { PlayerManager.exo.seekBack(); true }
-                        Key.DirectionRight -> { PlayerManager.exo.seekForward(); true }
-                        else -> false
-                    }
+                    when (e.key) { Key.DirectionLeft -> { PlayerManager.exo.seekBack(); true }; Key.DirectionRight -> { PlayerManager.exo.seekForward(); true }; else -> false }
                 }.focusable(),
         ) {
             Canvas(Modifier.fillMaxSize()) {
                 val h = thick * density; val y = size.height / 2
                 drawRoundRect(Color.White.copy(alpha = 0.18f), Offset(0f, y - h / 2), Size(size.width, h), CornerRadius(h / 2))
-                drawRoundRect(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.8f), accent)), Offset(0f, y - h / 2), Size(size.width * f, h), CornerRadius(h / 2))
-                if (focused) {
-                    drawCircle(accent.copy(alpha = 0.35f), 12 * density, Offset(size.width * f, y))
-                    drawCircle(Color.White, 6.5f * density, Offset(size.width * f, y))
-                }
+                drawRoundRect(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.7f), accent)), Offset(0f, y - h / 2), Size(size.width * f, h), CornerRadius(h / 2))
+                if (focused) { drawCircle(accent.copy(alpha = 0.35f), 12 * density, Offset(size.width * f, y)); drawCircle(Color.White, 6.5f * density, Offset(size.width * f, y)) }
             }
         }
-        Row(Modifier.fillMaxWidth()) {
-            Text(formatDuration(pos / 1000).ifEmpty { "0:00" }, style = MaterialTheme.typography.labelSmall, color = C.Text2)
-            Spacer(Modifier.weight(1f))
-
-            Spacer(Modifier.weight(1f))
-            Text(formatDuration(dur / 1000), style = MaterialTheme.typography.labelSmall, color = C.Text2)
-        }
-    }
-}
-
-/**
- * Bars from the measured spectrum (AudioSpectrum, synced to what is heard and eased every frame),
- * with a faint reflection. Flat when no real audio is measured.
- */
-@UnstableApi
-@Composable
-private fun Spectrum(accent: Color, second: Color, clock: () -> Long, modifier: Modifier) {
-    Canvas(modifier.height(40.dp)) {
-        clock() // redraw every frame
-        val n = AudioSpectrum.BANDS; val gap = 3 * density
-        val bw = (size.width - gap * (n - 1)) / n
-        val floor = size.height * 0.72f            // bars above, reflection below
-        val barH = floor
-        val brush = Brush.verticalGradient(listOf(second, accent), 0f, floor)
-        val refl = Brush.verticalGradient(listOf(accent.copy(alpha = 0.28f), Color.Transparent), floor, size.height)
-        for (i in 0 until n) {
-            val v = AudioSpectrum.bands[i].coerceIn(0f, 1f)
-            val h = (barH * v).coerceAtLeast(2 * density)
-            val x = i * (bw + gap)
-            drawRoundRect(brush, Offset(x, floor - h), Size(bw, h), CornerRadius(bw / 2), alpha = 0.6f + 0.4f * v)
-            drawRoundRect(refl, Offset(x, floor + 1.5f * density), Size(bw, (h * 0.35f).coerceAtMost(size.height - floor)), CornerRadius(bw / 2))
-        }
+        Text(formatDuration(dur / 1000), style = MaterialTheme.typography.labelMedium, color = C.Text2, textAlign = TextAlign.End, modifier = Modifier.width(52.dp))
     }
 }
 
 @Composable
 private fun MusicButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, accent: Color, onClick: () -> Unit,
-    modifier: Modifier = Modifier, size: androidx.compose.ui.unit.Dp = 46.dp, primary: Boolean = false, active: Boolean = false,
+    modifier: Modifier = Modifier, size: Dp = 42.dp, primary: Boolean = false, active: Boolean = false,
 ) {
-    Surface(
-        onClick = onClick, modifier = modifier.size(size),
-        shape = ClickableSurfaceDefaults.shape(CircleShape),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (primary) accent else if (active) accent.copy(alpha = 0.28f) else Color(0x1FFFFFFF),
-            contentColor = if (primary) Color.Black else if (active) accent else Color.White,
-            focusedContainerColor = Color.White, focusedContentColor = Color.Black,
-            pressedContainerColor = accent, pressedContentColor = Color.Black,
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.12f, pressedScale = 0.92f),
-        glow = ClickableSurfaceDefaults.glow(focusedGlow = androidx.tv.material3.Glow(accent.copy(alpha = 0.6f), 14.dp)),
-    ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Icon(icon, label, Modifier.size(size * 0.46f)) }
-    }
-}
-
-/** Lyrics: the sung line bright and larger, neighbours fading with distance, smooth auto-scroll. */
-@Composable
-private fun MusicLyrics(lines: List<LyricLine>?, loading: Boolean, posMs: Long, accent: Color) {
-    when {
-        loading -> Loading()
-        lines.isNullOrEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Chưa có lời cho bài này", style = MaterialTheme.typography.titleLarge, color = C.Text3)
+    var focused by remember { mutableStateOf(false) }
+    Box(contentAlignment = Alignment.TopCenter) {
+        Surface(
+            onClick = onClick, modifier = modifier.size(size).onFocusChanged { focused = it.isFocused },
+            shape = ClickableSurfaceDefaults.shape(CircleShape),
+            colors = ClickableSurfaceDefaults.colors(
+                containerColor = if (primary) accent else if (active) accent.copy(alpha = 0.28f) else Color(0x1FFFFFFF),
+                contentColor = if (primary) Color.Black else if (active) accent else Color.White,
+                focusedContainerColor = Color.White, focusedContentColor = Color.Black,
+                pressedContainerColor = accent, pressedContentColor = Color.Black,
+            ),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.14f, pressedScale = 0.92f),
+            glow = ClickableSurfaceDefaults.glow(focusedGlow = androidx.tv.material3.Glow(accent.copy(alpha = 0.6f), 14.dp)),
+        ) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Icon(icon, label, Modifier.size(size * 0.48f)) }
         }
-        else -> {
-            val synced = lines.first().timeMs >= 0
-            val current = if (synced) lines.indexOfLast { it.timeMs <= posMs + 250 }.coerceAtLeast(0) else -1
-            val state = rememberLazyListState()
-            LaunchedEffect(current) { if (current >= 0 && Prefs.lyricsAutoScroll) state.animateScrollToItem((current - 2).coerceAtLeast(0)) }
-            LazyColumn(state = state, userScrollEnabled = !Prefs.lyricsAutoScroll || !synced, contentPadding = PaddingValues(top = 110.dp, bottom = 260.dp)) {
-                itemsIndexed(lines) { i, l ->
-                    val d = if (synced) kotlin.math.abs(i - current) else 0
-                    val active = synced && i == current
-                    val a by animateFloatAsState(when { !synced -> 0.9f; active -> 1f; d == 1 -> 0.55f; d == 2 -> 0.38f; else -> 0.24f }, tween(380), label = "la")
-                    val sc by animateFloatAsState(if (active) 1.06f else 1f, tween(380), label = "ls")
-                    Text(
-                        l.text.ifBlank { "♪" },
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold, fontSize = 24.sp, lineHeight = 32.sp),
-                        color = if (active) Color.White else C.Text,
-                        modifier = Modifier.padding(vertical = 8.dp).graphicsLayer { alpha = a; scaleX = sc; scaleY = sc; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f) }
-                            .then(if (active) Modifier.drawWithContent { drawRect(accent, Offset(-14.dp.toPx(), 4.dp.toPx()), Size(4.dp.toPx(), size.height - 8.dp.toPx())); drawContent() } else Modifier),
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** Queue: OK plays it; long-press opens Phát tiếp theo / Lên / Xuống / Xoá for that song. */
-@UnstableApi
-@Composable
-private fun MusicQueue(accent: Color) {
-    val q by PlayerManager.queue.collectAsState()
-    val idx by PlayerManager.index.collectAsState()
-    var actionsFor by remember { mutableIntStateOf(-1) }
-    val state = rememberLazyListState()
-    LaunchedEffect(Unit) { state.scrollToItem((idx - 1).coerceAtLeast(0)) }
-    androidx.activity.compose.BackHandler(actionsFor >= 0) { actionsFor = -1 }
-    Column {
-        Text("Hàng chờ · ${q.size} bài", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = C.Text, modifier = Modifier.padding(start = 12.dp, bottom = 4.dp))
-        Text("OK để phát · giữ OK để sắp xếp / xoá", style = MaterialTheme.typography.labelMedium, color = C.Text3, modifier = Modifier.padding(start = 12.dp, bottom = 10.dp))
-        if (q.size <= idx + 1) Text("Đang tìm bài tiếp theo từ radio YouTube Music…", style = MaterialTheme.typography.bodyMedium, color = C.Text2, modifier = Modifier.padding(start = 12.dp, bottom = 10.dp))
-        LazyColumn(state = state, contentPadding = PaddingValues(bottom = 80.dp)) {
-            itemsIndexed(q, key = { i, it -> "${it.key}#$i" }) { i, it ->
-                Column {
-                    Surface(
-                        onClick = { actionsFor = -1; PlayerManager.skipTo(i) }, onLongClick = { actionsFor = if (actionsFor == i) -1 else i },
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
-                        colors = ClickableSurfaceDefaults.colors(containerColor = if (i == idx) accent.copy(alpha = 0.18f) else Color.Transparent, focusedContainerColor = Color(0x33FFFFFF)),
-                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),
-                    ) {
-                        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            AsyncImage(it.thumb ?: thumbFor(it), null, contentScale = ContentScale.Crop, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
-                            Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                Text(it.title, style = MaterialTheme.typography.titleSmall, color = if (i == idx) accent else C.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(it.author, style = MaterialTheme.typography.labelMedium, color = C.Text3, maxLines = 1)
-                            }
-                            if (i == idx) Text("Đang phát", style = MaterialTheme.typography.labelMedium, color = accent)
-                        }
-                    }
-                    if (actionsFor == i) Row(Modifier.padding(start = 12.dp, top = 4.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (i != idx) Pill("Phát tiếp theo", { PlayerManager.playNextFromQueue(i); actionsFor = -1 })
-                        if (i > 0) Pill("▲ Lên", { PlayerManager.moveInQueue(i, -1); actionsFor = i - 1 })
-                        if (i < q.lastIndex) Pill("▼ Xuống", { PlayerManager.moveInQueue(i, 1); actionsFor = i + 1 })
-                        if (i != idx) Pill("Xoá", { PlayerManager.removeFromQueue(i); actionsFor = -1 })
-                    }
-                }
-            }
-        }
+        // The label appears above the focused button (so every button explains itself).
+        if (focused) Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1, softWrap = false,
+            modifier = Modifier.offset(y = -(26).dp).background(Color(0xCC000000), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
     }
 }

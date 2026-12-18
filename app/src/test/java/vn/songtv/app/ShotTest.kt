@@ -139,4 +139,42 @@ class ShotTest {
         key(c2, android.view.KeyEvent.KEYCODE_DPAD_UP); snap(c2, dir, "player_3_up", 20)
         c2.pause().stop().destroy()
     }
+
+    /** Music Now Playing: every layout and the panels (artwork background: no GPU here). */
+    @Test
+    fun musicShots() {
+        val dir = System.getProperty("shots")
+        Assume.assumeTrue(!dir.isNullOrBlank())
+        val bd = System.getProperty("shotsBackdrop")
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+        MainActivity.connectMediaSession = false
+        val song = vn.aio.core.model.Item("https://music.youtube.com/watch?v=abcdefghijk", "Mưa Đêm Thành Phố (Lofi Chill Version)", "Nexora Sessions",
+            kind = vn.aio.core.model.Kind.SONG, thumb = bd, duration = 214)
+        vn.songtv.app.music.instantForTest = true
+        vn.songtv.app.music.LyricsTiming.nowForTest = 6300L
+        vn.songtv.app.ui.screens.lyricsForTest = { listOf(
+            vn.aio.core.model.LyricLine(0, "Em đi qua phố đêm khi mưa rơi thật khẽ"),
+            vn.aio.core.model.LyricLine(4200, "Ánh đèn vàng loang trên những ô cửa kính"),
+            vn.aio.core.model.LyricLine(8400, "Và anh vẫn đứng đây chờ một lời hồi đáp"),
+            vn.aio.core.model.LyricLine(12600, "Giữa thành phố rộng lớn chẳng ai nhớ tên mình"),
+            vn.aio.core.model.LyricLine(16800, "Mưa ơi xin đừng tạnh"),
+        ) }
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+        repeat(260) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)) }
+        vn.songtv.app.player.PlayerManager.current.value = song
+        vn.songtv.app.ui.Nav.enter(vn.songtv.app.ui.Mode.YOUTUBE)
+        for (l in listOf("center", "split", "floating", "gallery", "ambient")) {
+            vn.songtv.app.data.Prefs.npLayout = l
+            vn.songtv.app.ui.Nav.go(vn.songtv.app.ui.Screen.NowPlaying)
+            snap(c, dir, "music_$l", 90)
+        }
+        vn.songtv.app.data.Prefs.npLayout = "split"
+        vn.songtv.app.data.Prefs.lyricsMode = "karaoke"; snap(c, dir, "music_split_karaoke", 40)
+        vn.songtv.app.data.Prefs.npLayout = "center"; vn.songtv.app.data.Prefs.vinylStyle = "color"; snap(c, dir, "music_center_color", 40)
+        vn.songtv.app.data.Prefs.vinylStyle = "classic"
+        key(c, android.view.KeyEvent.KEYCODE_DPAD_RIGHT); repeat(9) { key(c, android.view.KeyEvent.KEYCODE_DPAD_RIGHT) }
+        key(c, android.view.KeyEvent.KEYCODE_DPAD_CENTER); snap(c, dir, "music_settings", 40)
+        vn.songtv.app.music.LyricsTiming.nowForTest = null
+        c.pause().stop().destroy()
+    }
 }

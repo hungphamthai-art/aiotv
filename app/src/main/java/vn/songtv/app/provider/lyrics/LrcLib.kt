@@ -81,12 +81,22 @@ object Lyrics {
         if (synced.isNotBlank() && synced != "null") {
             val lines = synced.lines().flatMap { line ->
                 val tags = re.findAll(line).toList()
-                val text = line.replace(re, "").trim()
+                // Enhanced LRC: <mm:ss.xx> before each word gives word-level timing.
+                val body = line.replace(re, "")
+                val wre = Regex("<(\\d+):(\\d+)(?:[.:](\\d+))?>")
+                val words = wre.findAll(body).toList().takeIf { it.isNotEmpty() }?.let { ms ->
+                    ms.mapIndexed { i, m ->
+                        val end = if (i + 1 < ms.size) ms[i + 1].range.first else body.length
+                        val (a, b, c) = m.destructured
+                        (a.toLong() * 60000 + b.toLong() * 1000 + (c.padEnd(3, '0').take(3).toLongOrNull() ?: 0)) to body.substring(m.range.last + 1, end)
+                    }.filter { it.second.isNotBlank() }
+                }
+                val text = body.replace(wre, "").replace(Regex("\\s+"), " ").trim()
                 tags.map { m ->
                     val (mm, ss, frac) = m.destructured
                     val ms = mm.toLong() * 60000 + ss.toLong() * 1000 +
                         (frac.padEnd(3, '0').take(3).toLongOrNull() ?: 0)
-                    LyricLine(ms, text)
+                    LyricLine(ms, text, words)
                 }
             }.sortedBy { it.timeMs }
             if (lines.isNotEmpty()) return lines

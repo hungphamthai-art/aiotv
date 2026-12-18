@@ -117,7 +117,8 @@ data class TitleDetails(
     val episodes: List<Episode>, val trailers: List<String>,
 )
 
-data class LyricLine(val timeMs: Long, val text: String)
+/** A lyric line; [words] = (start ms, word) when the source times each word (enhanced LRC). */
+data class LyricLine(val timeMs: Long, val text: String, val words: List<Pair<Long, String>>? = null)
 
 /**
  * A browse query for the "Khám phá" grid: type (MOVIE/SERIES), sort ("top", "year", "imdbRating"),

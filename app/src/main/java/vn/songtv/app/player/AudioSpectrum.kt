@@ -43,8 +43,18 @@ object AudioSpectrum : TeeAudioProcessor.AudioBufferSink {
     /** Slowly falling peak markers per band. */
     val peaks = FloatArray(BANDS)
     var bass = 0f; private set
+    var mid = 0f; private set
     var treble = 0f; private set
     var level = 0f; private set
+    /** True while real analysed audio is being shown (false: paused, nothing decoded, or passthrough). */
+    var live = false; private set
+    /** 1 at a detected beat (bass onset), decaying to 0. */
+    var beat = 0f; private set
+    /** Tempo measured from the beats of what is playing; 0 until there is enough to tell. */
+    var bpm = 0f; private set
+    private var lastLive = 0L
+    private var slowBass = 0f; private var lastOnset = 0L
+    private val onsets = LongArray(32); private var onsetN = 0
 
     // ---- timing, written by the audio sink (playback thread) ----
     @Volatile private var bufferPtsUs = C.TIME_UNSET
@@ -161,7 +171,38 @@ object AudioSpectrum : TeeAudioProcessor.AudioBufferSink {
             total += bands[k]
         }
         bass = bassE / 4; treble = trebleE / 8; level = total / BANDS
+        mid = ((total - bassE - trebleE) / (BANDS - 12)).coerceAtLeast(0f)
+        if (src != null) lastLive = frameNanos
+        live = frameNanos - lastLive < 1_500_000_000L
+        // Beats: the raw (unsmoothed) bass rising clearly above its own recent average.
+        beat *= exp(-dt * 7f)
+        if (src != null) {
+            val raw = (target[0] + target[1] + target[2] + target[3]) / 4
+            slowBass += (raw - slowBass) * (1f - exp(-dt * 1.5f))
+            val ms = frameNanos / 1_000_000
+            if (raw > slowBass * 1.3f + 0.04f && ms - lastOnset > 280) {
+                if (lastOnset > 0 && ms - lastOnset < 2000) { onsets[onsetN % onsets.size] = ms - lastOnset; onsetN++ }
+                lastOnset = ms; beat = 1f
+                bpm = tempo()
+            }
+        }
     }
+
+    /** Median beat interval → BPM folded into 70–180; 0 when the intervals disagree too much. */
+    private fun tempo(): Float {
+        val n = minOf(onsetN, onsets.size); if (n < 8) return bpm
+        val iv = onsets.copyOf(n).sorted()
+        val med = iv[n / 2].toFloat()
+        val spread = (iv[(n * 3) / 4] - iv[n / 4]).toFloat() / med
+        if (spread > 0.45f) return bpm
+        var b = 60_000f / med
+        while (b < 70f) b *= 2f
+        while (b > 180f) b /= 2f
+        return if (bpm == 0f) b else bpm + (b - bpm) * 0.3f
+    }
+
+    /** New song: forget the old tempo. */
+    fun resetTempo() { onsetN = 0; bpm = 0f; lastOnset = 0L }
 
     /** Kept for callers from 2.3/2.4: easing now happens in [frame]. */
     fun decay() {}

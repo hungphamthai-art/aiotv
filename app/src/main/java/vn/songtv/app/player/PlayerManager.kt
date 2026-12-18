@@ -115,10 +115,18 @@ object PlayerManager {
         val at = System.currentTimeMillis() + minutes * 60_000L
         sleepAt.value = at
         sleepJob = scope.launch {
-            kotlinx.coroutines.delay(minutes * 60_000L)
-            if (isReady) exo.pause()
-            sleepAt.value = null
-            skippedToast.value = "Đã tạm dừng theo hẹn giờ"
+            // The last minute fades the volume out gently instead of cutting the sound.
+            val fadeMs = minOf(60_000L, minutes * 60_000L)
+            kotlinx.coroutines.delay(minutes * 60_000L - fadeMs)
+            val steps = 40
+            try {
+                for (i in 1..steps) { exo.volume = 1f - i / steps.toFloat(); kotlinx.coroutines.delay(fadeMs / steps) }
+                if (isReady) exo.pause()
+                skippedToast.value = "Đã tạm dừng theo hẹn giờ"
+            } finally {
+                exo.volume = 1f
+                sleepAt.value = null
+            }
         }
     }
 

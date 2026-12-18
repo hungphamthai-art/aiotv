@@ -22,8 +22,8 @@ android {
         applicationId = "vn.songtv.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 43
-        versionName = "2.7.4"
+        versionCode = 44
+        versionName = "2.8.0"
     }
 
     // P1: the signing key lives OUTSIDE the source tree. Path and passwords come from a private
@@ -97,6 +97,8 @@ dependencies {
     // P2 modules
     // On-device EN→VI translation of synopses (Google ML Kit, free, offline after a one-time ~30 MB model).
     implementation("com.google.mlkit:translate:17.0.3")
+    // On-device artwork labelling for the music scenes (bundled model, works offline, free).
+    implementation("com.google.mlkit:image-labeling:17.0.9")
     implementation(project(":core:data"))
     implementation(project(":core:designsystem"))
     implementation(project(":provider:cinemeta"))

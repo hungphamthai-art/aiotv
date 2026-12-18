@@ -102,6 +102,68 @@ object Prefs {
     var miniPlayer: Boolean
         get() = tick.intValue.let { sp.getBoolean("miniPlayer", true) }
         set(v) { sp.edit().putBoolean("miniPlayer", v).apply(); bump() }
+    // ---- Cinematic Now Playing ----
+    private fun str(k: String, d: String) = tick.intValue.let { sp.getString(k, d) ?: d }
+    private fun setStr(k: String, v: String) { sp.edit().putString(k, v).apply(); bump() }
+    /** Layout: "center" (record in the middle, lyrics under it), "side" (record left, lyrics right), "minimal". */
+    var npLayout: String get() = str("npLayout", "center"); set(v) = setStr("npLayout", v)
+    /** Lyrics: "cinematic", "floating", "karaoke", "minimal", "full". */
+    var lyricsMode: String get() = str("lyricsMode", "karaoke"); set(v) = setStr("lyricsMode", v)
+    /** Line change: "fade" (soft fade + float up), "blur" (blur reveal), "particles" (dissolve). */
+    var lyricsFx: String get() = str("lyricsFx", "fade"); set(v) = setStr("lyricsFx", v)
+    /** Scene: "auto", "random" or a scene id. */
+    var sceneMode: String get() = str("sceneMode", "auto"); set(v) = setStr("sceneMode", v)
+    var sceneFavs: Set<String> get() = str("sceneFavs", "").split(",").filter { it.isNotBlank() }.toSet(); set(v) = setStr("sceneFavs", v.joinToString(","))
+    /** 0..2: minimal, balanced, dynamic. */
+    var fxIntensity: Int get() = tick.intValue.let { sp.getInt("fxIntensity", 1) }; set(v) { sp.edit().putInt("fxIntensity", v).apply(); bump() }
+    var sceneBright: Int get() = tick.intValue.let { sp.getInt("sceneBright", 100) }; set(v) { sp.edit().putInt("sceneBright", v).apply(); bump() }
+    var sceneSpeed: Int get() = tick.intValue.let { sp.getInt("sceneSpeed", 100) }; set(v) { sp.edit().putInt("sceneSpeed", v).apply(); bump() }
+    /** "bars", "wave", "ring", "particles", "glow", "off". */
+    var visStyle: String get() = str("visStyle", "ring"); set(v) = setStr("visStyle", v)
+    var scene30fps: Boolean get() = tick.intValue.let { sp.getBoolean("scene30fps", false) }; set(v) { sp.edit().putBoolean("scene30fps", v).apply(); bump() }
+    private fun int(k: String, d: Int) = tick.intValue.let { sp.getInt(k, d) }
+    private fun setInt(k: String, v: Int) { sp.edit().putInt(k, v).apply(); bump() }
+    private fun bool(k: String, d: Boolean) = tick.intValue.let { sp.getBoolean(k, d) }
+    private fun setBool(k: String, v: Boolean) { sp.edit().putBoolean(k, v).apply(); bump() }
+    var chillMode: Boolean get() = bool("chillMode", false); set(v) = setBool("chillMode", v)
+    /** song key → Mood name, set by the viewer when the detected mood is wrong. */
+    var moodOverrides: Map<String, String>
+        get() = str("moodOverrides", "").split(";").mapNotNull { e -> e.split("=", limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
+        set(v) = setStr("moodOverrides", v.entries.toList().takeLast(300).joinToString(";") { it.key.replace(";", "").replace("=", "") + "=" + it.value })
+    /** "classic" black, "color" (artwork tinted), "clear", "gold". */
+    var vinylStyle: String get() = str("vinylStyle", "classic"); set(v) = setStr("vinylStyle", v)
+    /** Rotation in rpm (33 / 45 / 16). */
+    var vinylRpm: Int get() = int("vinylRpm", 33); set(v) = setInt("vinylRpm", v)
+    /** 0 small, 1 medium, 2 large. */
+    var vinylSize: Int get() = int("vinylSize", 1); set(v) = setInt("vinylSize", v)
+    /** 0..100 */
+    var vinylGlow: Int get() = int("vinylGlow", 60); set(v) = setInt("vinylGlow", v)
+    var vinylArm: Boolean get() = bool("vinylArm", true); set(v) = setBool("vinylArm", v)
+    /** "sans", "serif", "mono", "soft" or "auto" (follows the mood). */
+    var lyricsFont: String get() = str("lyricsFont", "auto"); set(v) = setStr("lyricsFont", v)
+    /** Size % (80..140). */
+    var lyricsSize: Int get() = int("lyricsSize", 100); set(v) = setInt("lyricsSize", v)
+    /** "warm" white, "accent" (artwork colour), "white". */
+    var lyricsColor: String get() = str("lyricsColor", "accent"); set(v) = setStr("lyricsColor", v)
+    /** Animation speed % (50..150). */
+    var lyricsAnim: Int get() = int("lyricsAnim", 100); set(v) = setInt("lyricsAnim", v)
+    /** Fill word by word: real word times when the lyrics have them, otherwise spread over the line's time. */
+    var wordFill: Boolean get() = bool("wordFill", true); set(v) = setBool("wordFill", v)
+    /** Vietnamese translation under English lines (on-device). */
+    var lyricsBilingual: Boolean get() = bool("lyricsBilingual", false); set(v) = setBool("lyricsBilingual", v)
+    /** Lyrics timing offset, ms (+ = earlier). */
+    var lyricsOffset: Int get() = int("lyricsOffset", 0); set(v) = setInt("lyricsOffset", v)
+    var particles: Int get() = int("particles", 60); set(v) = setInt("particles", v)
+    var lightFx: Int get() = int("lightFx", 70); set(v) = setInt("lightFx", v)
+    var artBlur: Int get() = int("artBlur", 60); set(v) = setInt("artBlur", v)
+    var parallax: Boolean get() = bool("parallax", true); set(v) = setBool("parallax", v)
+    /** Minutes without a key press before the ambient screensaver (0 = never). */
+    var screensaverMin: Int get() = int("screensaverMin", 3); set(v) = setInt("screensaverMin", v)
+    /** Saved themes: JSON array of {name, cfg}. */
+    var musicThemes: String get() = str("musicThemes", "[]"); set(v) = setStr("musicThemes", v)
+    var defaultTheme: String get() = str("defaultTheme", ""); set(v) = setStr("defaultTheme", v)
+    var ambientClock: Boolean get() = tick.intValue.let { sp.getBoolean("ambientClock", true) }; set(v) { sp.edit().putBoolean("ambientClock", v).apply(); bump() }
+
     /** Right side of Now Playing: "lyrics", "queue" or "art" (artwork / vinyl only). */
     var musicScreen: String
         get() = tick.intValue.let { sp.getString("musicScreen", "lyrics") ?: "lyrics" }
