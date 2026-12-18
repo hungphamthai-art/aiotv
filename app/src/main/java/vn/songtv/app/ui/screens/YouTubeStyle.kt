@@ -74,12 +74,25 @@ internal object YtPlace {
 /** YouTube-app look (not Netflix): no hero, big 16:9 thumbnails, title + channel + views under each. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun YouTubeRows(rows: List<DataRow>, progressRowTitle: String?, header: (@Composable () -> Unit)? = null) {
+fun YouTubeRows(incoming: List<DataRow>, progressRowTitle: String?, header: (@Composable () -> Unit)? = null) {
     val progress by Library.progress.collectAsState()
+    // Fresh rows arriving while the viewer is already moving through the saved ones must not pull
+    // the rug: the row in focus (and those above it) stay as they are, only rows further down are
+    // replaced. Swapping everything lost the focused card (Down did nothing) and re-laid the list.
+    var focusedRowRef by remember { androidx.compose.runtime.mutableIntStateOf(-1) }
+    var rows by remember { mutableStateOf(incoming) }
+    LaunchedEffect(incoming) {
+        val f = focusedRowRef
+        rows = if (f < 0 || rows.isEmpty()) incoming else {
+            val keep = rows.take(f + 2)
+            val ids = keep.map { it.id }.toHashSet()
+            keep + incoming.filter { it.id !in ids }
+        }.distinctBy { it.id + "|" + it.title } // list keys must stay unique
+    }
     // Same fix as the film rows: the column never scrolls by itself on focus (the default fired for
     // the row AND the card, so rows overshot and bounced); one explicit scroll puts the focused row
     // at the top instead. Moving left / right inside a row never moves the column.
-    val placeKey = rows.firstOrNull()?.id.orEmpty() + "|" + rows.size
+    val placeKey = incoming.firstOrNull()?.id.orEmpty()
     val saved = remember(placeKey) { YtPlace.spots[placeKey] }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState(saved?.first ?: 0, saved?.offset ?: 0)
     val scope = rememberCoroutineScope()
@@ -87,6 +100,7 @@ fun YouTubeRows(rows: List<DataRow>, progressRowTitle: String?, header: (@Compos
     val extra = remember(placeKey) { androidx.compose.runtime.mutableStateMapOf<String, List<Item>>() }
     var loadingRow by remember { mutableStateOf<String?>(null) }
     var focusedRow by remember { androidx.compose.runtime.mutableIntStateOf(-1) }
+    LaunchedEffect(Unit) { snapshotFlow { focusedRow }.collect { focusedRowRef = it } }
     LaunchedEffect(Unit) {
         var first = true
         vn.songtv.app.ui.Chrome.toTop.collect { if (first) first = false else { focusedRow = -1; runCatching { listState.animateScrollToItem(0) } } }
@@ -104,7 +118,12 @@ fun YouTubeRows(rows: List<DataRow>, progressRowTitle: String?, header: (@Compos
     // Back from a video: focus the card that was opened.
     androidx.compose.runtime.LaunchedEffect(placeKey) {
         if (saved == null) return@LaunchedEffect
-        repeat(30) { if (runCatching { restore.requestFocus(); true }.getOrDefault(false) && focusedRow == saved.row) return@LaunchedEffect; kotlinx.coroutines.delay(30) }
+        repeat(30) {
+            // The viewer already moved elsewhere: stop pulling focus back (it ate their key presses).
+            if (focusedRow >= 0 && focusedRow != saved.row) return@LaunchedEffect
+            if (runCatching { restore.requestFocus(); true }.getOrDefault(false) && focusedRow == saved.row) return@LaunchedEffect
+            kotlinx.coroutines.delay(30)
+        }
     }
     val leadPx = with(LocalDensity.current) { 8.dp.toPx() }
     androidx.compose.runtime.LaunchedEffect(listState) {

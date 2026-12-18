@@ -52,8 +52,17 @@ object ViText {
 
     private fun save() = runCatching {
         val o = JSONObject()
-        mem.entries.toList().takeLast(4000).forEach { (k, v) -> o.put(k, v) }
+        synchronized(mem) { mem.entries.toList() }.takeLast(4000).forEach { (k, v) -> o.put(k, v) }
         file()?.writeText(o.toString())
+    }
+
+    // Written at most once every few seconds (rewriting the whole cache after every title made
+    // scrolling stutter while a screenful of titles was being translated).
+    @Volatile private var saveQueued = false
+    private fun saveSoon() {
+        if (saveQueued) return
+        saveQueued = true
+        Thread { runCatching { Thread.sleep(5000) }; saveQueued = false; save() }.apply { priority = Thread.MIN_PRIORITY }.start()
     }
 
     private val viChars = Regex("[ăâđêôơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]", RegexOption.IGNORE_CASE)
@@ -115,7 +124,7 @@ object ViText {
             if (out.isNullOrBlank()) text
             else {
                 synchronized(mem) { mem[key] = out }
-                withContext(Dispatchers.IO) { save() }
+                saveSoon()
                 out
             }
         }
