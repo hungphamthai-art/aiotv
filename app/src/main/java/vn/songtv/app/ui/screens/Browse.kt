@@ -181,7 +181,14 @@ fun Browse(
 @OptIn(ExperimentalFoundationApi::class, kotlinx.coroutines.FlowPreview::class)
 @Composable
 internal fun HeroBrowse(rows: List<DataRow>, progressRowTitle: String?) {
-    val hero = remember { HeroState().apply { item = rows.firstOrNull { r -> r.items.any { it.isTitle } }?.items?.firstOrNull { it.isTitle } ?: rows.first().items.first() } }
+    // A different featured title (and so a different trailer) every visit.
+    val hero = remember {
+        HeroState().apply {
+            val pool = (rows.firstOrNull { r -> r.id.contains("popular") } ?: rows.firstOrNull { r -> r.items.count { it.isTitle && it.backdrop != null } >= 5 })
+                ?.items?.filter { it.isTitle && it.backdrop != null }?.take(12).orEmpty()
+            item = pool.randomOrNull() ?: rows.firstOrNull { r -> r.items.any { it.isTitle } }?.items?.firstOrNull { it.isTitle } ?: rows.first().items.first()
+        }
+    }
     // Debounce: fast D-pad movement doesn't reload the backdrop for every card passed over.
     LaunchedEffect(Unit) {
         snapshotFlow { hero.pending }.debounce(220).collect { if (it != null) hero.item = it }
@@ -335,7 +342,7 @@ private fun HeroTrailer(hero: HeroState): Boolean {
         val listed = buildList {
             item.trailerYt?.let { add(it) }
             runCatching { Media.details(item) }.getOrNull()?.let { d -> d.item.trailerYt?.let { add(it) }; addAll(d.trailers) }
-        }.distinct()
+        }.distinct().shuffled()
         for (yt in listed) if (attempt(yt)) return@LaunchedEffect
         val q = listOfNotNull(item.title, item.year, "trailer").joinToString(" ")
         val found = runCatching { vn.aio.provider.youtube.YouTubeApi.search(q).items }.getOrDefault(emptyList())

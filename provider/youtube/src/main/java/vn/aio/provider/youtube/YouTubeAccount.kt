@@ -156,11 +156,11 @@ class YouTubeAccount(
         likedCache?.takeIf { System.currentTimeMillis() - it.first < 600_000 }?.let { return it.second }
         val out = ArrayList<Pair<Item, String>>(); var page: String? = null
         do {
-            val r = api("GET", "videos?part=snippet,contentDetails&myRating=like&maxResults=50" + (page?.let { "&pageToken=$it" } ?: ""))
+            val r = api("GET", "videos?part=snippet,contentDetails&myRating=like&maxResults=50&hl=vi" + (page?.let { "&pageToken=$it" } ?: ""))
             val a = r.optJSONArray("items")
             for (i in 0 until (a?.length() ?: 0)) {
                 val v = a!!.getJSONObject(i); val sn = v.getJSONObject("snippet")
-                out += Item("https://www.youtube.com/watch?v=${v.getString("id")}", sn.optString("title"), author = sn.optString("channelTitle"),
+                out += Item("https://www.youtube.com/watch?v=${v.getString("id")}", sn.optJSONObject("localized")?.optString("title")?.ifBlank { null } ?: sn.optString("title"), author = sn.optString("channelTitle"),
                     authorUrl = "https://www.youtube.com/channel/${sn.optString("channelId")}", thumb = thumb(sn),
                     duration = isoSeconds(v.optJSONObject("contentDetails")?.optString("duration")), kind = Kind.VIDEO) to sn.optString("categoryId")
             }
@@ -176,11 +176,11 @@ class YouTubeAccount(
 
     /** What is popular in Vietnam right now in one YouTube category (Data API "mostPopular" chart). */
     suspend fun popular(category: String, region: String = "VN", max: Int = 30): List<Item> {
-        val r = api("GET", "videos?part=snippet,contentDetails,statistics&chart=mostPopular&regionCode=$region&videoCategoryId=$category&maxResults=$max")
+        val r = api("GET", "videos?part=snippet,contentDetails,statistics&chart=mostPopular&regionCode=$region&videoCategoryId=$category&maxResults=$max&hl=vi")
         val a = r.optJSONArray("items") ?: return emptyList()
         return (0 until a.length()).map { i ->
             val v = a.getJSONObject(i); val sn = v.getJSONObject("snippet")
-            Item("https://www.youtube.com/watch?v=${v.getString("id")}", sn.optString("title"), author = sn.optString("channelTitle"),
+            Item("https://www.youtube.com/watch?v=${v.getString("id")}", sn.optJSONObject("localized")?.optString("title")?.ifBlank { null } ?: sn.optString("title"), author = sn.optString("channelTitle"),
                 authorUrl = "https://www.youtube.com/channel/${sn.optString("channelId")}", thumb = thumb(sn),
                 duration = isoSeconds(v.optJSONObject("contentDetails")?.optString("duration")), kind = Kind.VIDEO,
                 views = v.optJSONObject("statistics")?.optString("viewCount")?.toLongOrNull() ?: -1, uploaded = sn.optString("publishedAt").ifBlank { null })

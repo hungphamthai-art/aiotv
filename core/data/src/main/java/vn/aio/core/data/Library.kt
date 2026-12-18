@@ -58,8 +58,7 @@ object Library {
     /** [dir] is `filesDir/library`. Reads happen on a background thread. */
     fun init(dir: File, background: Boolean = true) {
         store = JsonFileStore(dir)
-        Interests.init(dir)
-        if (background) Thread({ ensureLoaded() }, "library-load").start() else ensureLoaded()
+        if (background) Thread({ Interests.init(dir); ensureLoaded() }, "library-load").start() else { Interests.init(dir); ensureLoaded() }
     }
 
     internal val migrations = listOf(
@@ -173,14 +172,17 @@ object Library {
 
     // ---- likes ----
     fun isFavorite(item: Item) = favorites.value.any { it.key == item.key }
-    fun toggleFavorite(item: Item) = update(favorites, "favorites") {
-        if (isFavorite(item)) favorites.value.filter { it.key != item.key } else listOf(item) + favorites.value
+    fun toggleFavorite(item: Item) {
+        val on = !isFavorite(item)
+        if (item.kind == vn.aio.core.model.Kind.VIDEO) Interests.like(item, on)
+        update(favorites, "favorites") { if (!on) favorites.value.filter { it.key != item.key } else listOf(item) + favorites.value }
     }
 
     // ---- watchlist ("Danh sách của tôi") ----
     fun inWatchlist(item: Item) = watchlist.value.any { it.key == item.key }
-    fun toggleWatchlist(item: Item) = update(watchlist, "watchlist") {
-        if (inWatchlist(item)) watchlist.value.filter { it.key != item.key } else listOf(item) + watchlist.value
+    fun toggleWatchlist(item: Item) {
+        if (item.kind == vn.aio.core.model.Kind.VIDEO && !inWatchlist(item)) Interests.savedForLater(item)
+        update(watchlist, "watchlist") { if (inWatchlist(item)) watchlist.value.filter { it.key != item.key } else listOf(item) + watchlist.value }
     }
 
     // ---- saved playlists / followed channels ----
@@ -190,8 +192,9 @@ object Library {
     }
 
     fun isFollowing(url: String?) = url != null && channels.value.any { it.url == url }
-    fun toggleFollow(item: Item) = update(channels, "channels") {
-        if (isFollowing(item.url)) channels.value.filter { it.url != item.url } else listOf(item) + channels.value
+    fun toggleFollow(item: Item) {
+        Interests.subscribe(item, !isFollowing(item.url))
+        update(channels, "channels") { if (isFollowing(item.url)) channels.value.filter { it.url != item.url } else listOf(item) + channels.value }
     }
 
     /** Adds channels followed elsewhere (YouTube account) to the local list; nothing is removed. */
@@ -267,6 +270,7 @@ object Library {
 
     // ---- searches ----
     fun addSearch(q: String) {
+        Interests.search(q)
         ensureLoaded()
         synchronized(lock) {
             val list = (listOf(q) + searches.value.filter { !it.equals(q, true) }).take(30)

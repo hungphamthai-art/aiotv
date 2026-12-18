@@ -1,5 +1,7 @@
 package vn.songtv.app
 
+import kotlinx.coroutines.launch
+import androidx.lifecycle.lifecycleScope
 import vn.aio.core.designsystem.*
 import android.content.ComponentName
 import android.content.Intent
@@ -98,10 +100,25 @@ class MainActivity : ComponentActivity() {
             setText("Tiếp tục mở app")
             setOnClickListener { recreate() }
         }
+        // If a version keeps failing, the fix can still be installed from here.
+        val upd = android.widget.Button(this).apply {
+            setText("Cập nhật bản mới")
+            setOnClickListener {
+                val b = this
+                b.isEnabled = false; b.text = "Đang kiểm tra bản mới…"
+                lifecycleScope.launch {
+                    val r = vn.songtv.app.data.Updater.check(force = true)
+                    if (r == null) { b.text = "Chưa có bản mới hơn"; b.isEnabled = true; return@launch }
+                    val watch = launch { vn.songtv.app.data.Updater.status.collect { s -> if (s != null) b.text = s } }
+                    vn.songtv.app.data.Updater.install(this@MainActivity, r)
+                    watch.cancel(); b.isEnabled = true
+                }
+            }
+        }
         val col = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             setBackgroundColor(android.graphics.Color.BLACK)
-            addView(btn); addView(tv)
+            addView(btn); addView(upd); addView(tv)
         }
         setContentView(android.widget.ScrollView(this).apply { addView(col) })
         btn.requestFocus()

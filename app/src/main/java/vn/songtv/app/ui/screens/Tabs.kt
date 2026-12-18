@@ -1,5 +1,7 @@
 package vn.songtv.app.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.runtime.key
 import kotlinx.coroutines.launch
 import vn.aio.core.designsystem.*
 import androidx.compose.foundation.background
@@ -292,6 +294,8 @@ fun SettingsScreen() {
             Setting("Tiếng khi xem trước", if (Prefs.previewSound) "Có tiếng" else "Tắt tiếng",
                 "Trailer ở banner phim và video xem trước bên YouTube.") { Prefs.previewSound = !Prefs.previewSound }
         }
+        item { Section("Sở thích của bạn (đề xuất video)") }
+        item { TasteSection() }
         item { Section("Bỏ qua đoạn tài trợ (SponsorBlock)") }
         item {
             val names = listOf("Tắt", "Hiện nút để tự bấm bỏ qua", "Tự động bỏ qua")
@@ -446,5 +450,57 @@ fun DiagnosticsScreen() {
             }
         }
         item { Setting("Đặt lại số đo", "", "Bấm trước khi bắt đầu một bài đo (ví dụ cuộn Trang chủ 30 giây).") { vn.songtv.app.perf.Perf.reset(); tick++ } }
+    }
+}
+
+/**
+ * What the app has learnt (real events only), how the suggestions are doing, and the controls:
+ * raise / lower a topic, pause learning, reset the profile, clear what was watched here.
+ */
+@Composable
+private fun TasteSection() {
+    var tick by remember { mutableIntStateOf(0) }
+    val I = vn.aio.core.data.Interests
+    val m = I.metrics
+    Column(Modifier.padding(horizontal = 48.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        key(tick) {
+            if (I.isEmpty) Text("Chưa có dữ liệu: hãy xem vài video, app sẽ tự học. Không có dữ liệu thì app không đoán.",
+                style = MaterialTheme.typography.bodyMedium, color = C.Text2)
+            else {
+                val ch = I.topChannels(6)
+                if (ch.isNotEmpty()) Text("Kênh bạn quan tâm: " + ch.joinToString(", ") { it.first }, style = MaterialTheme.typography.bodyMedium, color = C.Text)
+                val now = I.topTopics(8, shortTerm = true)
+                if (now.isNotEmpty()) Text("Gần đây bạn hay xem về: " + now.joinToString(", ") { it.first }, style = MaterialTheme.typography.bodyMedium, color = C.Text)
+                Text("Chủ đề (bấm + / − để tăng hoặc giảm):", style = MaterialTheme.typography.labelLarge, color = C.Text2)
+                Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    I.topTopics(10).forEach { (w, _) ->
+                        val b = I.boostOf(w)
+                        Pill("+ $w" + (if (b > 0) " ▲" else ""), { I.boostTopic(w, true); tick++ }, selected = b > 0)
+                        Pill("− $w" + (if (b < 0) " ▼" else ""), { I.boostTopic(w, false); tick++ }, selected = b < 0)
+                    }
+                }
+            }
+            // Measured quality of the suggestions (counted on this TV).
+            val ctr = if (m.impressions > 0) 100.0 * m.clicks / m.impressions else 0.0
+            val compl = if (m.plays > 0) 100.0 * m.completions / m.plays else 0.0
+            val skip = if (m.plays > 0) 100.0 * m.skips / m.plays else 0.0
+            val avgMin = if (m.plays > 0) m.watchMs / 60_000.0 / m.plays else 0.0
+            val disc = if (m.recPlays > 0) 100.0 * m.discoveryPlays / m.recPlays else 0.0
+            Text(
+                "Đánh giá: bấm vào đề xuất %.1f%% (%d/%d) • xem trên 80%%: %.0f%% • bỏ qua: %.0f%% • xem lại: %d • trung bình %.1f phút/video • khám phá: %.0f%% lượt xem từ đề xuất"
+                    .format(ctr, m.clicks, m.impressions, compl, skip, m.replays, avgMin, disc),
+                style = MaterialTheme.typography.bodySmall, color = C.Text3,
+            )
+            val blocked = I.blockedChannelList()
+            if (blocked.isNotEmpty()) Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Đã chặn:", style = MaterialTheme.typography.labelLarge, color = C.Text2, modifier = Modifier.padding(top = 12.dp))
+                blocked.forEach { c -> Pill("$c ✕", { I.unblockChannel(c); tick++ }) }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Pill(if (I.paused) "Tiếp tục ghi nhận" else "Tạm dừng ghi nhận", { I.paused = !I.paused; tick++ }, selected = I.paused)
+            Pill("Đặt lại hồ sơ sở thích", { I.reset(); tick++; Nav.toast.value = "Đã đặt lại hồ sơ sở thích" })
+            Pill("Xoá lịch sử xem YouTube trong app", { vn.aio.core.data.Library.clearYouTubeHistory(); Nav.toast.value = "Đã xoá lịch sử xem trong app" })
+        }
     }
 }

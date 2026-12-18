@@ -39,8 +39,6 @@ object Recommender {
         for (a in acc.values) {
             if (a.hits > 1) a.score *= 1.0 + 0.6 * (a.hits - 1)
             if (channelKey(a.item) in favouriteChannels) a.score *= 1.35
-            // Learnt while watching on this TV: channels and topics watched lately rank higher.
-            a.score *= 1.0 + kotlin.math.min(1.5, vn.aio.core.data.Interests.score(a.item) * 0.25)
         }
         val perCh = HashMap<String, Int>()
         return acc.values.sortedWith(compareByDescending<Acc> { it.score }.thenBy { it.firstSeen })

@@ -1,5 +1,8 @@
 package vn.songtv.app.ui
 
+import androidx.compose.material.icons.rounded.PersonOff
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -229,6 +232,18 @@ fun ItemMenu() {
                 if (item.kind == Kind.VIDEO) {
                     val wl = Library.inWatchlist(item)
                     MenuEntry(Icons.Rounded.Bookmark, if (wl) "Xoá khỏi Xem sau" else "Lưu vào Xem sau") { Library.toggleWatchlist(item); close() }
+                }
+                if (item.kind == Kind.VIDEO) {
+                    // Recommendation controls: why it was suggested, and what to show less of.
+                    vn.aio.core.data.Interests.reasonFor(item.key)?.let { why ->
+                        MenuEntry(Icons.Rounded.Info, "Vì sao đề xuất video này?") { Nav.toast.value = why; close() }
+                    }
+                    MenuEntry(Icons.Rounded.Block, "Không quan tâm") {
+                        vn.aio.core.data.Interests.notInterested(item); Nav.toast.value = "Đã ghi nhận — sẽ đề xuất ít nội dung như vậy hơn"; close()
+                    }
+                    if (item.author.isNotBlank()) MenuEntry(Icons.Rounded.PersonOff, "Không đề xuất kênh ${item.author}") {
+                        vn.aio.core.data.Interests.blockChannel(item); Nav.toast.value = "Sẽ không đề xuất kênh này nữa"; close()
+                    }
                 }
                 item.authorUrl?.let { au ->
                     MenuEntry(Icons.Rounded.Person, "Đi tới kênh") {

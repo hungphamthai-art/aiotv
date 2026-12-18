@@ -212,6 +212,7 @@ object PlayerManager {
     }
 
     fun init(ctx: Context) {
+        startWatchTracker()
         Resolver.initDisplay(ctx)
         // Legacy text decoding on: a raw subtitle track (e.g. VTT side-loaded by some source) must
         // never stop playback with ERROR_CODE_FAILED_RUNTIME_CHECK.
@@ -413,7 +414,38 @@ object PlayerManager {
         exo.playbackParameters = PlaybackParameters(s)
     }
 
+    // ---------------- behaviour tracking (taste profile) ----------------
+    /** Videos opened from a recommendation row (to measure what the suggestions lead to). */
+    val fromRecommendation = HashSet<String>()
+    private var watchItem: Item? = null
+    private var watchMs = 0L
+    private var watchDur = 0L
+    private var watchAudio = false
+
+    /** Real playing time of the current YouTube video, counted each second while it plays. */
+    private fun startWatchTracker() {
+        scope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(1000)
+                if (!isReady || !exo.isPlaying) continue
+                val c = current.value ?: continue
+                if (c.kind != Kind.VIDEO || !isYouTube(c.url)) continue
+                if (watchItem?.key != c.key) { flushWatch(); watchItem = c; watchMs = 0 }
+                watchMs += 1000; watchDur = exo.duration.coerceAtLeast(0); watchAudio = audioOnly.value
+            }
+        }
+    }
+
+    /** The viewer moved on: what was watched, how much of it, goes into the taste profile. */
+    private fun flushWatch() {
+        val it = watchItem ?: return
+        watchItem = null
+        vn.aio.core.data.Interests.learnWatch(it, watchMs, watchDur, watchAudio, fromRecommendation.remove(it.key))
+        watchMs = 0
+    }
+
     fun stop() {
+        flushWatch()
         saveProgress()
         loadJob?.cancel(); radioJob?.cancel()
         exo.stop(); exo.clearMediaItems()
@@ -443,12 +475,6 @@ object PlayerManager {
         recordJob = scope.launch {
             kotlinx.coroutines.delay(30_000)
             if (current.value?.key != item.key) return@launch
-            // Learn: 30 s watched counts once, a long watch more (see below).
-            vn.aio.core.data.Interests.learn(item, if (Library.isFavorite(item)) 2.0 else 1.0)
-            launch {
-                kotlinx.coroutines.delay(150_000)
-                if (current.value?.key == item.key) vn.aio.core.data.Interests.learn(item, 1.0)
-            }
             if (!Prefs.ytRecord) return@launch
             val acc = runCatching { vn.songtv.app.App.youtubeAccount }.getOrNull() ?: return@launch
             if (acc.signedIn) runCatching { acc.recordWatched(id) }
@@ -459,7 +485,7 @@ object PlayerManager {
 
     private fun load(resumeAt: Long = 0, fresh: Boolean = false) {
         val item = queue.value.getOrNull(index.value) ?: return
-        if (current.value != null && current.value?.key != item.key) saveProgress()
+        if (current.value != null && current.value?.key != item.key) { saveProgress(); flushWatch() }
         val resumeFrom = if (resumeAt == 0L) Library.progress.value[item.key]?.takeIf { it.resumable }?.pos ?: 0L else resumeAt
         loadJob?.cancel()
         current.value = item

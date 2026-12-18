@@ -113,11 +113,12 @@ object YouTubeApi {
 
     suspend fun forYouVideos(liked: List<Item>, watchedHere: List<Item> = emptyList()): List<Row> = coroutineScope {
         Library.ready.await()
-        // Account signals only: Google watch history (recent + most watched) and liked videos.
-        val gh = (watchedHere + Library.googleHistory.value).filter { it.kind == Kind.VIDEO }.distinctBy { it.key }
-        // Recent viewing first (what the viewer is into now), then the all-time favourites.
+        // Signals: what was watched with attention on this TV (learnt profile), the Google watch
+        // history (Takeout), liked videos. Recent viewing first: what the viewer is into now.
+        val strongHere = vn.aio.core.data.Interests.recentWatches(12).filter { it.completion >= 0.5 && it.url.isNotBlank() }
+            .map { Item(it.url, it.title, kind = Kind.VIDEO) }
+        val gh = (strongHere + watchedHere + Library.googleHistory.value).filter { it.kind == Kind.VIDEO }.distinctBy { it.key }
         val watched = (gh.take(16) + gh.sortedByDescending { it.count }.take(8)).distinctBy { it.key }
-        val likedKeys = liked.map { it.key }.toSet()
         val round = refreshRound
         val seeds = if (round == 0) Recommender.seeds(liked.take(20), watched.take(24), 10)
         else {
@@ -132,17 +133,23 @@ object YouTubeApi {
         }.awaitAll()
         val exclude = (liked + gh.take(500)).map { it.key }.toSet() + (if (round > 0) synchronized(shownForYou) { shownForYou.toSet() } else emptySet())
         val favs = Library.channels.value.map { it.url.substringAfterLast('/') }.toSet()
+        // Candidate retrieval: YouTube's related graph around the seeds (blend = how strongly each
+        // video is linked), then the personal ranking (profile, sequence, diversity, discovery).
+        val seedOf = HashMap<String, String>()
+        lists.forEach { (s, _, l) -> l.forEach { seedOf.putIfAbsent(it.key, s.title) } }
+        val pool = Recommender.blend(lists.map { Recommender.Seeded(it.third, it.second) }, exclude, favs, limit = 200, perChannel = 6)
+        val cands = pool.mapIndexed { i, it -> vn.aio.core.data.Ranker.Candidate(it, 1.0 - i / pool.size.coerceAtLeast(1).toDouble(), seedOf[it.key]) }
+        val ranked = vn.aio.core.data.Ranker.rank(cands, limit = 64, perChannel = 2, discoveryShare = 0.18, exclude = exclude)
+        val main = ranked.filter { !it.discovery }.map { it.item }
+        val discovery = ranked.filter { it.discovery }.map { it.item }
+        lastForYou = main
+        synchronized(shownForYou) { ranked.forEach { v -> shownForYou += v.item.key }; while (shownForYou.size > 1500) shownForYou.remove(shownForYou.first()) }
         val rows = mutableListOf<Row>()
-        Recommender.blend(lists.map { Recommender.Seeded(it.third, it.second) }, exclude, favs, limit = 48)
-            .also { lastForYou = it }
-            .also { synchronized(shownForYou) { it.forEach { v -> shownForYou += v.key }; while (shownForYou.size > 1500) shownForYou.remove(shownForYou.first()) } }
-            .takeIf { it.size >= 6 }?.let { all ->
-                // Two or three rows of recommendations before anything else (16 each).
-                val names = listOf("Đề xuất", "Đề xuất thêm", "Đề xuất mới")
-                all.chunked(16).filter { it.size >= 6 }.take(3).forEachIndexed { i, part ->
-                    rows += Row(names[i], part, big = i == 0, id = "youtube:foryou" + (if (i == 0) "" else ":$i"), source = "youtube")
-                }
-            }
+        val names = listOf("Dành riêng cho bạn", "Có thể bạn sẽ thích", "Đề xuất mới")
+        main.chunked(16).filter { it.size >= 6 }.take(3).forEachIndexed { i, part ->
+            rows += Row(names[i], part, big = i == 0, id = "youtube:foryou" + (if (i == 0) "" else ":$i"), source = "youtube")
+        }
+        if (discovery.size >= 5) rows += Row("Khám phá nội dung mới", discovery, id = "youtube:foryou:discover", source = "youtube")
         // Topic rows like the YouTube app: "<kênh> và các chủ đề khác", one per seed, no repeats.
         val used = HashSet<String>(rows.flatMap { r -> r.items.map { it.key } })
         val seenAuthors = HashSet<String>()

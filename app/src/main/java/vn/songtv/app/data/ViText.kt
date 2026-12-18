@@ -32,10 +32,13 @@ object ViText {
     @Volatile private var ready = false
     @Volatile private var failed = false
 
+    @Volatile private var appCtx: Context? = null
+
     fun init(ctx: Context) {
+        appCtx = ctx.applicationContext
         dir = File(ctx.filesDir, "vi_text").apply { mkdirs() }; load()
         // ML Kit normally starts itself from its manifest provider; make sure, and never crash.
-        runCatching { com.google.mlkit.common.sdkinternal.MlKitContext.initializeIfNeeded(ctx.applicationContext) }.onFailure { failed = true }
+        runCatching { com.google.mlkit.common.sdkinternal.MlKitContext.initializeIfNeeded(ctx.applicationContext) }
     }
 
     private fun file() = dir?.let { File(it, "cache.json") }
@@ -55,13 +58,30 @@ object ViText {
 
     private val viChars = Regex("[ăâđêôơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]", RegexOption.IGNORE_CASE)
 
+    private val enWords = setOf("the", "a", "an", "of", "to", "in", "is", "and", "my", "you", "how", "why", "what", "with", "for", "after",
+        "days", "this", "i", "we", "your", "vs", "best", "most", "new", "when", "who", "will", "can", "on", "at", "from", "first", "ever")
+
+    /** Mostly plain Latin letters and a few common English words: an English title. */
+    fun looksEnglish(t: String): Boolean {
+        val letters = t.filter { it.isLetter() }
+        if (letters.length < 6) return false
+        val ascii = letters.count { it in 'a'..'z' || it in 'A'..'Z' }
+        if (ascii < letters.length * 0.97) return false
+        val words = t.lowercase().split(Regex("[^a-z']+")).filter { it.isNotEmpty() }
+        return words.count { it in enWords } >= 1 && words.size >= 3
+    }
+
     /** Already Vietnamese (or not really text): leave it alone. */
     fun looksVietnamese(t: String) = viChars.findAll(t).take(3).count() >= 3
 
     /** Cached translation, if this text was translated before (no work). */
     fun cached(text: String?): String? = text?.let { synchronized(mem) { mem[it.trim()] } }
 
-    private suspend fun client(): Translator? = runCatching { clientOrThrow() }.getOrElse { failed = true; null }
+    // A failure here (e.g. ML Kit not started yet) only skips this translation; the next one retries.
+    private suspend fun client(): Translator? = runCatching {
+        appCtx?.let { com.google.mlkit.common.sdkinternal.MlKitContext.initializeIfNeeded(it) }
+        clientOrThrow()
+    }.getOrElse { translator = null; null }
 
     private suspend fun clientOrThrow(): Translator? {
         if (failed) return null
@@ -100,6 +120,14 @@ object ViText {
             }
         }
     }
+}
+
+/** Video titles: only those clearly in English are translated (others stay as written). */
+@Composable
+fun rememberViTitle(text: String?): State<String?> = produceState(ViText.cached(text) ?: text, text) {
+    value = if (text != null && ViText.looksEnglish(text)) {
+        try { ViText.vi(text) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { text }
+    } else text
 }
 
 /** Shows [text] at once (or its cached Vietnamese), then switches to the Vietnamese when ready. */

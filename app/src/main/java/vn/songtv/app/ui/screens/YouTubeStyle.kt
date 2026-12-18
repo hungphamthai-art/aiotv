@@ -81,6 +81,7 @@ fun YouTubeRows(rows: List<DataRow>, progressRowTitle: String?, header: (@Compos
     val placeKey = rows.firstOrNull()?.id.orEmpty() + "|" + rows.size
     val saved = remember(placeKey) { YtPlace.spots[placeKey] }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState(saved?.first ?: 0, saved?.offset ?: 0)
+    val scope = rememberCoroutineScope()
     var focusedRow by remember { androidx.compose.runtime.mutableIntStateOf(-1) }
     var focusedCol by remember { androidx.compose.runtime.mutableIntStateOf(saved?.col ?: 0) }
     val rowFirsts = remember { HashMap<Int, Int>() }
@@ -99,8 +100,10 @@ fun YouTubeRows(rows: List<DataRow>, progressRowTitle: String?, header: (@Compos
     }
     val leadPx = with(LocalDensity.current) { 8.dp.toPx() }
     androidx.compose.runtime.LaunchedEffect(listState) {
-        androidx.compose.runtime.snapshotFlow { focusedRow }.collect { i ->
-            if (i < 0) return@collect
+        androidx.compose.runtime.snapshotFlow { focusedRow }.collect { r ->
+            if (r < 0) return@collect
+            // List items = the optional header ("Làm mới đề xuất") + one per row.
+            val i = r + if (header != null) 1 else 0
             val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == i }
             if (info == null) listState.scrollToItem(i)
             else {
@@ -111,7 +114,9 @@ fun YouTubeRows(rows: List<DataRow>, progressRowTitle: String?, header: (@Compos
     }
     CompositionLocalProvider(LocalBringIntoViewSpec provides NoScroll) {
         LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = 8.dp, bottom = 320.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            if (header != null) item(key = "header") { header() }
+            if (header != null) item(key = "header") {
+                Box(Modifier.onFocusChanged { if (it.hasFocus) { focusedRow = -1; scope.launch { listState.animateScrollToItem(0) } } }) { header() }
+            }
             itemsIndexed(rows, key = { _, r -> r.id + "|" + r.title }) { ri, row ->
                 Column(Modifier.onFocusChanged { if (it.hasFocus) focusedRow = ri }) {
                     Text(row.title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 20.sp),
@@ -124,12 +129,18 @@ fun YouTubeRows(rows: List<DataRow>, progressRowTitle: String?, header: (@Compos
                                 val p = if (row.title == progressRowTitle) progress[it.key]?.fraction ?: -1f else -1f
                                 val m = Modifier.onFocusChanged { f -> if (f.isFocused) focusedCol = i }
                                     .then(if (saved != null && saved.row == ri && saved.col == i) Modifier.focusRequester(restore) else Modifier)
+                                val rec = isRecRow(row.id)
+                                if (rec) LaunchedEffect(it.key) { vn.aio.core.data.Interests.impression() }
                                 if (row.id.endsWith("youtube:shorts")) ShortCard(it, m) {
                                     // Open the Shorts player starting at this one.
                                     Cache.put("shorts", listOf(DataRow("Shorts", row.items.drop(i) + row.items.take(i), id = "youtube:shorts")))
                                     Nav.go(vn.songtv.app.ui.Screen.Shorts)
                                 }
-                                else if (it.kind == Kind.VIDEO) YtCard(it, p, { vn.songtv.app.player.Preview.stop(); Nav.open(it, row.items, i) }, { Nav.menuFor.value = it }, m, preview = !it.isLive)
+                                else if (it.kind == Kind.VIDEO) YtCard(it, p, {
+                                    vn.songtv.app.player.Preview.stop()
+                                    if (isRecRow(row.id)) { vn.aio.core.data.Interests.click(); vn.songtv.app.player.PlayerManager.fromRecommendation += it.key }
+                                    Nav.open(it, row.items, i)
+                                }, { Nav.menuFor.value = it }, m, preview = !it.isLive)
                                 else Box(m) { MediaCard(it, onClick = { Nav.open(it, row.items, i) }, onLong = { Nav.menuFor.value = it }) }
                             }
                         }
@@ -182,7 +193,8 @@ internal fun YtCard(item: Item, progress: Float, onClick: () -> Unit, onLong: ()
             }
         }
         Spacer(Modifier.height(10.dp))
-        Text(item.title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold, lineHeight = 19.sp), color = C.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        val title by vn.songtv.app.data.rememberViTitle(item.title)
+        Text(title ?: item.title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold, lineHeight = 19.sp), color = C.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(4.dp))
         Text(item.author, style = MaterialTheme.typography.labelMedium, color = C.Text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
         // No "0 lượt xem" (unknown for items from the account API) and no raw ISO dates.
@@ -213,6 +225,10 @@ private fun CardPreview(item: Item, focused: Boolean) {
     )
 }
 
+/** Rows built by the recommendation engine (clicks and impressions are counted for them). */
+private fun isRecRow(id: String) = listOf("youtube:foryou", "youtube:similar", "youtube:care", "youtube:missed", "youtube:topic:", "youtube:cat:")
+    .any { id.contains(it) }
+
 /** A Short in the YouTube home: tall 9:16 card with its title underneath, like the YouTube app. */
 @Composable
 private fun ShortCard(item: Item, modifier: Modifier, onClick: () -> Unit) {
@@ -229,7 +245,8 @@ private fun ShortCard(item: Item, modifier: Modifier, onClick: () -> Unit) {
             AsyncImage(item.thumb ?: thumbFor(item, big = true), item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
         Spacer(Modifier.height(8.dp))
-        Text(item.title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold, lineHeight = 18.sp),
+        val title by vn.songtv.app.data.rememberViTitle(item.title)
+        Text(title ?: item.title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold, lineHeight = 18.sp),
             color = if (focused) Color.White else C.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

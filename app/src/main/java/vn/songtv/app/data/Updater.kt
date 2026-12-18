@@ -63,6 +63,26 @@ object Updater {
     @Suppress("DEPRECATION")
     private fun flags() = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
 
+    private fun download(url: String, r: Release, file: File) {
+        Net.client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+            val total = resp.body.contentLength().takeIf { it > 0 } ?: r.size
+            val md = MessageDigest.getInstance("SHA-256")
+            resp.body.byteStream().use { input ->
+                file.outputStream().use { out ->
+                    val buf = ByteArray(64 * 1024); var done = 0L
+                    while (true) {
+                        val n = input.read(buf); if (n < 0) break
+                        out.write(buf, 0, n); md.update(buf, 0, n); done += n
+                        if (total > 0) progress.value = done.toFloat() / total
+                    }
+                }
+            }
+            val sha = md.digest().joinToString("") { "%02x".format(it) }
+            if (sha != r.sha256) error("Tệp tải về bị lỗi (SHA-256 không khớp).")
+        }
+    }
+
     /** Downloads, verifies and hands the APK to the system installer. */
     suspend fun install(activity: Activity, r: Release) {
         val pm = activity.packageManager
@@ -76,23 +96,13 @@ object Updater {
             runCatching {
                 file.parentFile?.mkdirs(); file.parentFile?.listFiles()?.forEach { it.delete() }
                 status.value = "Đang tải bản ${r.versionName}…"; progress.value = 0f
-                Net.client.newCall(Request.Builder().url("$BASE/${r.apk}").build()).execute().use { resp ->
-                    if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                    val total = resp.body.contentLength().takeIf { it > 0 } ?: r.size
-                    val md = MessageDigest.getInstance("SHA-256")
-                    resp.body.byteStream().use { input ->
-                        file.outputStream().use { out ->
-                            val buf = ByteArray(64 * 1024); var done = 0L
-                            while (true) {
-                                val n = input.read(buf); if (n < 0) break
-                                out.write(buf, 0, n); md.update(buf, 0, n); done += n
-                                if (total > 0) progress.value = done.toFloat() / total
-                            }
-                        }
-                    }
-                    val sha = md.digest().joinToString("") { "%02x".format(it) }
-                    if (sha != r.sha256) error("Tệp tải về bị lỗi (SHA-256 không khớp).")
-                }
+                // The version in the address makes GitHub's cache serve this exact file (right after a
+                // release it could still hand out the previous APK, which then failed the SHA check).
+                // If that address fails, the same file through github.com.
+                val urls = listOf("$BASE/${r.apk}?v=${r.versionCode}", "https://github.com/$REPO/raw/update/${r.apk}?v=${r.versionCode}")
+                var lastErr: Throwable? = null
+                val got = urls.any { url -> runCatching { download(url, r, file) }.onFailure { lastErr = it }.isSuccess }
+                if (!got) throw lastErr ?: error("Không tải được")
                 val archive = pm.getPackageArchiveInfo(file.path, flags()) ?: error("Tệp không phải APK hợp lệ.")
                 if (archive.packageName != activity.packageName) error("Sai ứng dụng (${archive.packageName}).")
                 @Suppress("DEPRECATION") val code = if (Build.VERSION.SDK_INT >= 28) archive.longVersionCode.toInt() else archive.versionCode

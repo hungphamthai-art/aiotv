@@ -81,7 +81,11 @@ fun SplashScreen(onDone: () -> Unit = {}, previewAt: Float? = null) {
             vn.songtv.app.ui.Mode.YOUTUBE -> "youtube" to Section.YOUTUBE
             else -> "home" to Section.HOME
         }
-        if (Cache.get(key) == null) runCatching { Cache.put(key, Media.section(sec)) }
+        // Off the main thread: loading and parsing rows here made the intro stall for a moment.
+        if (Cache.get(key) == null) runCatching {
+            val rows = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Media.section(sec) }
+            Cache.put(key, rows)
+        }
     }
     DisposableEffect(Unit) {
         KeyHub.handler = { e -> if (e.action == android.view.KeyEvent.ACTION_DOWN) done.value(); true }

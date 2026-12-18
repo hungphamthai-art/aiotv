@@ -88,13 +88,36 @@ class YouTubeProvider(private val account: YouTubeAccount? = null) : MediaProvid
             val subs = h.filter { it.id == "youtube:subscriptions" }.map { it.copy(title = "Tải lên gần đây") }
             val again = h.filter { it.id == "youtube:again" }
             val trending = h - h.filter { it.id == "youtube:subscriptions" }.toSet() - again.toSet()
-            val forYou = p.filter { it.id.startsWith("youtube:foryou") }
+            val forYou = p.filter { it.id.startsWith("youtube:foryou") && it.id != "youtube:foryou:discover" }
+            val discover = p.firstOrNull { it.id == "youtube:foryou:discover" }
+            val seen = (Library.history.value.take(300) + Library.googleHistory.value.take(800)).map { it.key }.toHashSet()
+            // "Tiếp tục xem": YouTube videos started on this TV and not finished.
+            val resume = Library.continueWatching().map { it.first }.filter { it.kind == Kind.VIDEO && isYouTube(it.url) }.take(20)
+            // "Video tương tự nội dung vừa xem": around the last video watched with attention here.
+            val lastSeen = vn.aio.core.data.Interests.recentWatches(5).firstOrNull { it.completion >= 0.3 && it.url.isNotBlank() }
+            val similar = async {
+                lastSeen?.let { w ->
+                    runCatching { YouTubeApi.related(w.url) }.getOrNull()?.let { rel ->
+                        vn.aio.core.data.Ranker.rank(rel.mapIndexed { i, it -> vn.aio.core.data.Ranker.Candidate(it, 1.0 - i / 30.0, w.title) },
+                            limit = 20, perChannel = 3, discoveryShare = 0.0, exclude = seen).map { it.item }
+                    }
+                }.orEmpty()
+            }
+            // From the subscription feed: channels the viewer cares about most, and what they missed.
+            val feed = h.firstOrNull { it.id == "youtube:subscriptions" }?.items.orEmpty().filter { it.key !in seen && !vn.aio.core.data.Interests.isBlocked(it) }
+            val careChannels = vn.aio.core.data.Interests.topChannels(12).map { it.first }.toSet()
+            val fromCare = feed.filter { vn.aio.core.data.Interests.channelKey(it) in careChannels }
+            val missed = feed.filter { (vn.aio.core.data.Ranker.uploadedAgeDays(it.uploaded, System.currentTimeMillis()) ?: 0.0) >= 2.0 }
+                .sortedByDescending { vn.aio.core.data.Interests.score(it) }.take(20)
             val topics = p.filter { it.id.startsWith("youtube:topic:") }
             // Same order as the YouTube app on TV: Đề xuất, Tải lên gần đây, Shorts, topic rows, the
             // channels watched most, more suggestions, Nghe lại, watch again, Đề xuất mới, yours, trending.
             val out = ArrayList<Row>()
             forYou.getOrNull(0)?.let { out += it }
+            resume.takeIf { it.isNotEmpty() }?.let { out += Row("Tiếp tục xem", it, id = "youtube:resume") }
             out += subs
+            similar.await().takeIf { it.size >= 5 }?.let { out += Row("Video tương tự nội dung vừa xem", it, id = "youtube:similar") }
+            fromCare.takeIf { it.size >= 4 }?.let { out += Row("Mới từ kênh bạn quan tâm", it, id = "youtube:care") }
             shorts.await().takeIf { it.size >= 4 }?.let { out += Row("Shorts", it, id = "youtube:shorts") }
             topics.getOrNull(0)?.let { out += it }
             val cats = catRows.await()
@@ -102,9 +125,11 @@ class YouTubeProvider(private val account: YouTubeAccount? = null) : MediaProvid
             channels.await().takeIf { it.size >= 3 }?.let { out += Row("Những kênh bạn xem nhiều nhất", it, id = "youtube:topchannels") }
             topics.getOrNull(1)?.let { out += it }
             forYou.getOrNull(1)?.let { out += it }
+            missed.takeIf { it.size >= 4 }?.let { out += Row("Có thể bạn đã bỏ lỡ", it, id = "youtube:missed") }
             cats.getOrNull(1)?.let { out += it }
             YouTubeApi.listenAgain().takeIf { it.size >= 4 }?.let { out += Row("Nghe lại", it, id = "youtube:listenagain") }
             topics.getOrNull(2)?.let { out += it }
+            discover?.let { out += it }
             cats.getOrNull(2)?.let { out += it }
             out += again
             forYou.getOrNull(2)?.let { out += it }
