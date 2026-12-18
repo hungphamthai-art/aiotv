@@ -163,7 +163,7 @@ fun Browse(
 
 @OptIn(ExperimentalFoundationApi::class, kotlinx.coroutines.FlowPreview::class)
 @Composable
-private fun HeroBrowse(rows: List<DataRow>, progressRowTitle: String?) {
+internal fun HeroBrowse(rows: List<DataRow>, progressRowTitle: String?) {
     val hero = remember { HeroState().apply { item = rows.firstOrNull { r -> r.items.any { it.isTitle } }?.items?.firstOrNull { it.isTitle } ?: rows.first().items.first() } }
     // Debounce: fast D-pad movement doesn't reload the backdrop for every card passed over.
     LaunchedEffect(Unit) {
@@ -529,8 +529,8 @@ private fun MetaChips(item: Item) {
 private fun HeroCorner(hero: HeroState, modifier: Modifier) {
     val item = hero.item ?: return
     if (!item.isTitle) return
-    var det by remember(item.key) { mutableStateOf<vn.aio.core.model.TitleDetails?>(null) }
-    LaunchedEffect(item.key) { delay(250); det = runCatching { Media.details(item) }.getOrNull() }
+    var det by remember(item.key) { mutableStateOf(heroDetailsForTest?.invoke(item)) }
+    LaunchedEffect(item.key) { if (det == null) { delay(250); det = runCatching { Media.details(item) }.getOrNull() } }
     val shadow = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color(0xCC000000), blurRadius = 10f))
     val genreVi = remember(item.kind) { Media.genres(item.kind).toMap() }
     Column(modifier.width(340.dp), horizontalAlignment = Alignment.End) {
@@ -565,6 +565,9 @@ private fun HeroCorner(hero: HeroState, modifier: Modifier) {
         }
     }
 }
+
+/** Screenshot tests only: details without the network. */
+internal var heroDetailsForTest: ((Item) -> vn.aio.core.model.TitleDetails?)? = null
 
 @UnstableApi
 fun playTrailer(item: Item) {

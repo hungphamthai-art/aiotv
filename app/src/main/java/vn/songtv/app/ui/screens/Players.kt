@@ -164,8 +164,11 @@ fun VideoScreen() {
             setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
             setShutterBackgroundColor(android.graphics.Color.BLACK)
-            isFocusable = true
-            isFocusableInTouchMode = true
+            // Never takes focus: keys reach this screen through the activity (KeyHub), and the
+            // Compose layers keep focus while they are shown.
+            isFocusable = false
+            isFocusableInTouchMode = false
+            descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
         }
     }
 
@@ -206,6 +209,8 @@ fun VideoScreen() {
             }
             lastKey = System.currentTimeMillis()
             // Controls open: the levels handle the keys themselves (▲▼ between levels, Back closes).
+            if (level == 3 && e.keyCode == KeyEvent.KEYCODE_DPAD_UP) { level = 2; return@handler true }
+            if (level == 3 && e.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) return@handler true
             if (level > 0) return@handler when (e.keyCode) {
                 KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_CHANNEL_UP -> { PlayerManager.next(); true }
                 KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_CHANNEL_DOWN -> { PlayerManager.previous(); true }
@@ -228,7 +233,8 @@ fun VideoScreen() {
         onDispose { KeyHub.handler = null }
     }
 
-    LaunchedEffect(level, drawer) { if (level == 0 && drawer == null) { delay(50); view.requestFocus() } }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    LaunchedEffect(level, drawer) { if (level == 0 && drawer == null) runCatching { focusManager.clearFocus(true) } }
     // The minimal controls hide by themselves after a few seconds without a key (while playing).
     LaunchedEffect(level, lastKey) {
         if (level == 1) { delay(5000); if (PlayerManager.exo.isPlaying && drawer == null) level = 0 }
@@ -352,9 +358,10 @@ private fun VideoPanel(item: Item?, related: List<Item>, close: () -> Unit, up: 
     }
     val focusIdx = (curIdx + 1).coerceAtMost(upNext.lastIndex).coerceAtLeast(0)
     val rowState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = (focusIdx - 1).coerceAtLeast(0))
-    LaunchedEffect(Unit) { delay(120); runCatching { nextFocus.requestFocus() } }
+    var has by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { grabFocus(nextFocus) { has } }
     Column(
-        Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.18f to Color(0xE608090D), 1f to C.Bg))
+        Modifier.fillMaxWidth().onFocusChanged { has = it.hasFocus }.background(Brush.verticalGradient(0f to Color.Transparent, 0.18f to Color(0xE608090D), 1f to C.Bg))
             .padding(top = 44.dp, bottom = 26.dp)
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) false
@@ -374,7 +381,7 @@ private fun VideoPanel(item: Item?, related: List<Item>, close: () -> Unit, up: 
                 color = C.Text, modifier = Modifier.padding(start = 48.dp, bottom = 8.dp))
             CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rememberPivot(48.dp)) {
                 androidx.compose.foundation.lazy.LazyRow(
-                    Modifier.focusRestorer(nextFocus), state = rowState,
+                    Modifier.focusRestorer(), state = rowState,
                     contentPadding = PaddingValues(horizontal = 48.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
@@ -394,6 +401,21 @@ private fun VideoPanel(item: Item?, related: List<Item>, close: () -> Unit, up: 
             }
             Text("▲ Tuỳ chọn", style = MaterialTheme.typography.labelMedium, color = C.Text3, modifier = Modifier.padding(start = 48.dp, top = 8.dp))
         } else Text("Chưa có video tiếp theo  •  ▲ Tuỳ chọn", style = MaterialTheme.typography.bodyMedium, color = C.Text2, modifier = Modifier.padding(start = 48.dp).focusRequester(nextFocus).focusable())
+    }
+}
+
+/**
+ * Puts focus on [target] as soon as the layer is laid out, retrying for a short while (a single
+ * early request can fail while the layer is still entering — the next key would then be spent
+ * only on giving focus, which felt like a missed press).
+ */
+private suspend fun grabFocus(target: FocusRequester, has: () -> Boolean) {
+    repeat(40) {
+        if (has()) return
+        runCatching { target.requestFocus() }
+        // next frame: by then a lazy row has laid out the card the requester sits on
+        androidx.compose.runtime.withFrameNanos { }
+        delay(16)
     }
 }
 
@@ -501,9 +523,10 @@ private fun ActionPills(item: Item?, firstModifier: Modifier, close: () -> Unit)
 private fun VideoOptions(item: Item?, openDrawer: (String) -> Unit, close: () -> Unit, up: () -> Unit, down: () -> Unit) {
     val first = remember { FocusRequester() }
     var row by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) { delay(100); runCatching { first.requestFocus() } }
+    var has by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { grabFocus(first) { has } }
     Column(
-        Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to Color(0xD908090D), 1f to Color(0xF508090D)))
+        Modifier.fillMaxWidth().onFocusChanged { has = it.hasFocus }.background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to Color(0xD908090D), 1f to Color(0xF508090D)))
             .padding(start = 48.dp, end = 48.dp, top = 48.dp, bottom = 26.dp)
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) false
@@ -552,8 +575,9 @@ private fun MiniControls(focusSeek: Boolean, onKey: () -> Unit, up: () -> Unit, 
     var buf by remember { mutableLongStateOf(PlayerManager.exo.bufferedPosition) }
     val playing by PlayerManager.isPlaying.collectAsState()
     var seekFocused by remember { mutableStateOf(false) }
+    var has by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        delay(80); runCatching { if (focusSeek) seekF.requestFocus() else playF.requestFocus() }
+        grabFocus(if (focusSeek) seekF else playF) { has }
         while (true) {
             val e = PlayerManager.exo
             pos = e.currentPosition; dur = e.duration.coerceAtLeast(0); buf = e.bufferedPosition
@@ -561,7 +585,7 @@ private fun MiniControls(focusSeek: Boolean, onKey: () -> Unit, up: () -> Unit, 
         }
     }
     Column(
-        Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.4f to Color(0xB3000000), 1f to Color(0xE6000000)))
+        Modifier.fillMaxWidth().onFocusChanged { has = it.hasFocus }.background(Brush.verticalGradient(0f to Color.Transparent, 0.4f to Color(0xB3000000), 1f to Color(0xE6000000)))
             .padding(start = 48.dp, end = 48.dp, top = 60.dp, bottom = 24.dp)
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false

@@ -22,8 +22,8 @@ android {
         applicationId = "vn.songtv.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 31
-        versionName = "2.5.3"
+        versionCode = 32
+        versionName = "2.5.4"
     }
 
     // P1: the signing key lives OUTSIDE the source tree. Path and passwords come from a private
@@ -79,6 +79,7 @@ android {
             it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
             it.systemProperty("robolectric.dependency.repo.id", "central")
             System.getenv("AIO_SHOTS")?.let { d -> it.systemProperty("shots", d) }
+            System.getenv("AIO_SHOTS_BACKDROP")?.let { d -> it.systemProperty("shotsBackdrop", d) }
         }
     }
 

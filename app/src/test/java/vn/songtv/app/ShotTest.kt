@@ -80,4 +80,57 @@ class ShotTest {
         File(dir, "detail.jpg").outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 88, it) }
         c.pause().stop().destroy()
     }
+
+    private fun snap(c: org.robolectric.android.controller.ActivityController<MainActivity>, dir: String, name: String, frames: Int = 40) {
+        repeat(frames) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)) }
+        val v = c.get().window.decorView
+        val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+        v.draw(android.graphics.Canvas(b))
+        File(dir, "$name.jpg").outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+    }
+
+    private fun key(c: org.robolectric.android.controller.ActivityController<MainActivity>, code: Int) {
+        c.get().dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code))
+        c.get().dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code))
+        repeat(6) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)) }
+    }
+
+    /** Hero banner and the three player levels, with sample data (no network here). */
+    @Test
+    fun heroAndPlayerShots() {
+        val dir = System.getProperty("shots")
+        Assume.assumeTrue(!dir.isNullOrBlank())
+        val bd = System.getProperty("shotsBackdrop")
+        // Endless animations would otherwise spin vsync forever: frames only advance with idleFor.
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+        MainActivity.connectMediaSession = false
+        val aot = vn.aio.core.model.Item("cinemeta:series:tt2560140", "Attack on Titan", kind = vn.aio.core.model.Kind.SERIES, year = "2013", runtime = "24 phút",
+            rating = "9.1", genres = "Animation, Action, Adventure", backdrop = bd,
+            description = "Sau khi gia đình bị giết hại, Eren Yeager cùng hai người bạn gia nhập Binh đoàn Trinh sát để chiến đấu với những Titan khổng lồ đe doạ loài người.")
+        vn.songtv.app.ui.screens.heroDetailsForTest = { vn.aio.core.model.TitleDetails(it, listOf("Yuki Kaji", "Yui Ishikawa", "Marina Inoue", "Hiro Shimono"), listOf("Hajime Isayama"), emptyList(), emptyList()) }
+        val others = (1..8).map { vn.aio.core.model.Item("cinemeta:movie:tt00000$it", "Phim $it", kind = vn.aio.core.model.Kind.MOVIE, year = "2024", thumb = bd, backdrop = bd) }
+        val c = Robolectric.buildActivity(MainActivity::class.java).setup()
+        c.get().setContent {
+            vn.aio.core.designsystem.AppTheme {
+                vn.songtv.app.ui.screens.HeroBrowse(listOf(vn.aio.core.model.Row("Phổ biến", listOf(aot) + others, id = "popular"), vn.aio.core.model.Row("Mới", others)), null)
+            }
+        }
+        snap(c, dir, "hero", 220)
+        c.pause().stop().destroy()
+
+        val c2 = Robolectric.buildActivity(MainActivity::class.java).setup()
+        repeat(260) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)) }  // past the intro
+        vn.songtv.app.player.PlayerManager.current.value = vn.aio.core.model.Item("stremio:bcs:s5e3", "Better Call Saul · S5:E3 The Guy for This", author = "[RD+] Torrentio", kind = vn.aio.core.model.Kind.VIDEO, thumb = bd)
+        vn.songtv.app.ui.Nav.enter(vn.songtv.app.ui.Mode.CINEMA)
+        vn.songtv.app.player.PlayerManager.trail.value = (1..2).map { vn.aio.core.model.Item("stremio:bcs:s5e$it", "Better Call Saul · S5:E$it", kind = vn.aio.core.model.Kind.VIDEO, thumb = bd) }
+        vn.songtv.app.ui.Nav.go(vn.songtv.app.ui.Screen.Video)
+        snap(c2, dir, "player_0", 30)
+        // Exactly what the remote does: ▲ layer 1, ▼ layer 2, ▼ second row, ▼ layer 3, ▲ back to 2.
+        key(c2, android.view.KeyEvent.KEYCODE_DPAD_UP); snap(c2, dir, "player_1", 20)
+        key(c2, android.view.KeyEvent.KEYCODE_DPAD_DOWN); snap(c2, dir, "player_2", 20)
+        key(c2, android.view.KeyEvent.KEYCODE_DPAD_DOWN); snap(c2, dir, "player_2b", 10)
+        key(c2, android.view.KeyEvent.KEYCODE_DPAD_DOWN); snap(c2, dir, "player_3", 60)
+        key(c2, android.view.KeyEvent.KEYCODE_DPAD_UP); snap(c2, dir, "player_3_up", 20)
+        c2.pause().stop().destroy()
+    }
 }
