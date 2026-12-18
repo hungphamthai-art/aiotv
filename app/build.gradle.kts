@@ -24,6 +24,9 @@ android {
         targetSdk = 36
         versionCode = 44
         versionName = "2.8.0"
+        // Android TV boxes are ARM; the x86 copies of the on-device ML libraries (translation,
+        // artwork labelling) were ~60 MB of the APK for emulators only.
+        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
     }
 
     // P1: the signing key lives OUTSIDE the source tree. Path and passwords come from a private
