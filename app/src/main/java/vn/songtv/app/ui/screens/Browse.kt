@@ -41,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -132,6 +133,7 @@ fun Browse(
     hero: Boolean = true,
 ) {
     var reload by remember { mutableIntStateOf(0) }
+    var refreshing by remember { mutableStateOf(false) }
     var rows by remember { mutableStateOf(Cache.get(cacheKey)) }
     val gen by Cache.generation.collectAsState()
     var seenGen by remember { mutableIntStateOf(gen) }
@@ -141,6 +143,7 @@ fun Browse(
         if (rows == null || reload > 0) {
             error = null
             runCatching { load(0) }.onSuccess { rows = it; Cache.put(cacheKey, it) }.onFailure { error = it.message ?: "Lỗi mạng" }
+            if (refreshing) { refreshing = false; Nav.toast.value = "Đã làm mới đề xuất" }
         }
         // Later pages: appended underneath while the viewer looks at the first rows.
         var page = Cache.nextPage(cacheKey)
@@ -158,7 +161,20 @@ fun Browse(
         r == null && error != null -> Box(Modifier.padding(top = 76.dp)) { Message("Không tải được", error, "Thử lại" to { reload++ }) }
         r == null -> Loading()
         r.isEmpty() -> Box(Modifier.padding(top = 76.dp)) { Message(empty) }
-        else -> if (hero) HeroBrowse(r, progressRowTitle) else YouTubeRows(r, progressRowTitle)
+        else -> if (hero) HeroBrowse(r, progressRowTitle) else YouTubeRows(r, progressRowTitle,
+            header = if (cacheKey == "youtube") ({
+                // New recommendations: other seeds, nothing already shown.
+                Row(Modifier.padding(start = 48.dp, top = 4.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Pill(if (refreshing) "Đang làm mới…" else "Làm mới đề xuất", {
+                        if (!refreshing) {
+                            refreshing = true
+                            vn.aio.provider.youtube.YouTubeApi.refreshRound++
+                            YtPlace.spots.clear()
+                            reload++
+                        }
+                    }, icon = Icons.Rounded.Refresh)
+                }
+            }) else null)
     }
 }
 
@@ -197,7 +213,7 @@ internal fun HeroBrowse(rows: List<DataRow>, progressRowTitle: String?) {
     }
 
     // Hero slots have FIXED heights (see HeroInfo): buttons end at 264 dp.
-    val rowsTop by animateDpAsState(if (hero.atTop) 288.dp else 232.dp, tween(320), label = "rows")
+    val rowsTop by animateDpAsState(if (hero.atTop) 300.dp else 286.dp, tween(320), label = "rows")
     // Vertical movement is driven by ONE explicit scroll to the focused row (row title 24 dp below
     // the hero edge). The default bring-into-view is switched off for the column: it fired twice
     // per move (row + card) and made rows overshoot and bounce back.
@@ -275,7 +291,7 @@ private fun HeroTrailer(hero: HeroState): Boolean {
     // Always the best the trailer offers (up to 4K).
     val maxH = 2160
     val player = remember {
-        androidx.media3.exoplayer.ExoPlayer.Builder(ctx).build().apply { volume = 0f; repeatMode = androidx.media3.common.Player.REPEAT_MODE_OFF }
+        androidx.media3.exoplayer.ExoPlayer.Builder(ctx).build().apply { volume = if (Prefs.previewSound) 0.8f else 0f; repeatMode = androidx.media3.common.Player.REPEAT_MODE_OFF }
     }
     // Outcome of the current attempt: true = first frame shown, false = player error.
     val outcome = remember { mutableStateOf<kotlinx.coroutines.CompletableDeferred<Boolean>?>(null) }
@@ -407,13 +423,14 @@ private fun HeroInfo(hero: HeroState, playFocus: FocusRequester) {
         Spacer(Modifier.height(8.dp))
         Box(Modifier.height(22.dp), contentAlignment = Alignment.CenterStart) { MetaLine(item) }
         Spacer(Modifier.height(8.dp))
+        val titleDesc by vn.songtv.app.data.rememberVi(if (item.isTitle) item.description else null)
         val desc = when {
-            item.isTitle -> item.description
+            item.isTitle -> titleDesc
             item.kind == Kind.SONG -> listOfNotNull(item.author.ifBlank { null }, formatDuration(item.duration).ifBlank { null }).joinToString(" • ")
             else -> listOfNotNull(
                 item.author.ifBlank { null },
-                if (item.views >= 0) "${formatCount(item.views)} lượt xem" else null,
-                item.uploaded,
+                if (item.views > 0) "${formatCount(item.views)} lượt xem" else null,
+                vn.aio.core.model.uploadedLabel(item.uploaded),
             ).joinToString(" • ")
         }
         Box(Modifier.fillMaxWidth().height(42.dp), contentAlignment = Alignment.TopStart) {
@@ -486,7 +503,7 @@ private fun MetaLine(item: Item) {
         item.year,
         if (item.kind == Kind.SERIES) "Phim bộ" else "Phim lẻ",
         item.runtime,
-        item.genres?.split(",")?.map { it.trim() }?.firstOrNull { it.isNotEmpty() }?.let { genreVi[it] ?: it },
+        item.genres?.split(",")?.map { it.trim() }?.firstOrNull { it.isNotEmpty() }?.let { vn.aio.core.model.GenreVi.name(it) },
     ) else listOfNotNull(
         when { item.isLive -> null; item.kind == Kind.SONG -> "Bài hát"; else -> "Video" },
         if (item.kind == Kind.VIDEO && item.duration > 0) formatDuration(item.duration) else null,
@@ -573,7 +590,7 @@ private fun HeroCorner(hero: HeroState, modifier: Modifier) {
         d?.cast?.take(3)?.takeIf { it.isNotEmpty() }?.let { line("Diễn viên", it.joinToString(", ")) }
         d?.director?.take(2)?.takeIf { it.isNotEmpty() }?.let { line(if (item.kind == Kind.SERIES) "Sáng tạo" else "Đạo diễn", it.joinToString(", ")) }
         item.genres?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.take(3)?.takeIf { it.isNotEmpty() }
-            ?.let { g -> line("Thể loại", g.joinToString(", ") { genreVi[it] ?: it }) }
+            ?.let { g -> line("Thể loại", g.joinToString(", ") { vn.aio.core.model.GenreVi.name(it) }) }
         }
     }
 }

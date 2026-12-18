@@ -282,6 +282,16 @@ fun SettingsScreen() {
                 Prefs.audioLang = langs[(langs.indexOf(Prefs.audioLang).coerceAtLeast(0) + 1) % langs.size]
             }
         }
+        item {
+            Setting("Mô tả phim tiếng Việt", if (Prefs.translateVi) "Bật" else "Tắt",
+                "Tự dịch mô tả phim, tập phim sang tiếng Việt ngay trên TV (lần đầu tải gói ngôn ngữ khoảng 30 MB).") {
+                Prefs.translateVi = !Prefs.translateVi
+            }
+        }
+        item {
+            Setting("Tiếng khi xem trước", if (Prefs.previewSound) "Có tiếng" else "Tắt tiếng",
+                "Trailer ở banner phim và video xem trước bên YouTube.") { Prefs.previewSound = !Prefs.previewSound }
+        }
         item { Section("Bỏ qua đoạn tài trợ (SponsorBlock)") }
         item {
             val names = listOf("Tắt", "Hiện nút để tự bấm bỏ qua", "Tự động bỏ qua")

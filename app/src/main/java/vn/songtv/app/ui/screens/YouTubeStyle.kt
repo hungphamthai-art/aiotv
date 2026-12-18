@@ -1,5 +1,8 @@
 package vn.songtv.app.ui.screens
 
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -61,16 +64,39 @@ import vn.aio.core.model.formatDuration
 import vn.aio.core.model.Row as DataRow
 import vn.songtv.app.ui.Nav
 
+/** Where the viewer was on each YouTube page (scroll, row, card), so Back from a video returns there. */
+internal object YtPlace {
+    data class Spot(val first: Int, val offset: Int, val row: Int, val col: Int, val rowFirst: Int)
+    val spots = HashMap<String, Spot>()
+}
+
 /** YouTube-app look (not Netflix): no hero, big 16:9 thumbnails, title + channel + views under each. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun YouTubeRows(rows: List<DataRow>, progressRowTitle: String?) {
+fun YouTubeRows(rows: List<DataRow>, progressRowTitle: String?, header: (@Composable () -> Unit)? = null) {
     val progress by Library.progress.collectAsState()
     // Same fix as the film rows: the column never scrolls by itself on focus (the default fired for
     // the row AND the card, so rows overshot and bounced); one explicit scroll puts the focused row
     // at the top instead. Moving left / right inside a row never moves the column.
-    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val placeKey = rows.firstOrNull()?.id.orEmpty() + "|" + rows.size
+    val saved = remember(placeKey) { YtPlace.spots[placeKey] }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState(saved?.first ?: 0, saved?.offset ?: 0)
     var focusedRow by remember { androidx.compose.runtime.mutableIntStateOf(-1) }
+    var focusedCol by remember { androidx.compose.runtime.mutableIntStateOf(saved?.col ?: 0) }
+    val rowFirsts = remember { HashMap<Int, Int>() }
+    val restore = remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.DisposableEffect(placeKey) {
+        onDispose {
+            vn.songtv.app.player.Preview.stop()
+            if (focusedRow >= 0) YtPlace.spots[placeKey] = YtPlace.Spot(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset,
+                focusedRow, focusedCol, rowFirsts[focusedRow] ?: 0)
+        }
+    }
+    // Back from a video: focus the card that was opened.
+    androidx.compose.runtime.LaunchedEffect(placeKey) {
+        if (saved == null) return@LaunchedEffect
+        repeat(30) { if (runCatching { restore.requestFocus(); true }.getOrDefault(false) && focusedRow == saved.row) return@LaunchedEffect; kotlinx.coroutines.delay(30) }
+    }
     val leadPx = with(LocalDensity.current) { 8.dp.toPx() }
     androidx.compose.runtime.LaunchedEffect(listState) {
         androidx.compose.runtime.snapshotFlow { focusedRow }.collect { i ->
@@ -85,16 +111,26 @@ fun YouTubeRows(rows: List<DataRow>, progressRowTitle: String?) {
     }
     CompositionLocalProvider(LocalBringIntoViewSpec provides NoScroll) {
         LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = 8.dp, bottom = 320.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            if (header != null) item(key = "header") { header() }
             itemsIndexed(rows, key = { _, r -> r.id + "|" + r.title }) { ri, row ->
                 Column(Modifier.onFocusChanged { if (it.hasFocus) focusedRow = ri }) {
                     Text(row.title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 20.sp),
                         color = C.Text, modifier = Modifier.padding(start = 48.dp, bottom = 10.dp))
                     CompositionLocalProvider(LocalBringIntoViewSpec provides rememberPivot(48.dp)) {
-                        LazyRow(Modifier.focusRestorer(), contentPadding = PaddingValues(horizontal = 48.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                        val rowState = androidx.compose.foundation.lazy.rememberLazyListState(if (saved?.row == ri) saved.rowFirst else 0)
+                        LaunchedEffect(rowState) { snapshotFlow { rowState.firstVisibleItemIndex }.collect { rowFirsts[ri] = it } }
+                        LazyRow(Modifier.focusRestorer(), state = rowState, contentPadding = PaddingValues(horizontal = 48.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                             itemsIndexed(row.items, key = { i, it -> it.url + i }) { i, it ->
                                 val p = if (row.title == progressRowTitle) progress[it.key]?.fraction ?: -1f else -1f
-                                if (it.kind == Kind.VIDEO) YtCard(it, p, { Nav.open(it, row.items, i) }, { Nav.menuFor.value = it })
-                                else MediaCard(it, onClick = { Nav.open(it, row.items, i) }, onLong = { Nav.menuFor.value = it })
+                                val m = Modifier.onFocusChanged { f -> if (f.isFocused) focusedCol = i }
+                                    .then(if (saved != null && saved.row == ri && saved.col == i) Modifier.focusRequester(restore) else Modifier)
+                                if (row.id.endsWith("youtube:shorts")) ShortCard(it, m) {
+                                    // Open the Shorts player starting at this one.
+                                    Cache.put("shorts", listOf(DataRow("Shorts", row.items.drop(i) + row.items.take(i), id = "youtube:shorts")))
+                                    Nav.go(vn.songtv.app.ui.Screen.Shorts)
+                                }
+                                else if (it.kind == Kind.VIDEO) YtCard(it, p, { vn.songtv.app.player.Preview.stop(); Nav.open(it, row.items, i) }, { Nav.menuFor.value = it }, m, preview = !it.isLive)
+                                else Box(m) { MediaCard(it, onClick = { Nav.open(it, row.items, i) }, onLong = { Nav.menuFor.value = it }) }
                             }
                         }
                     }
@@ -105,7 +141,7 @@ fun YouTubeRows(rows: List<DataRow>, progressRowTitle: String?) {
 }
 
 @Composable
-internal fun YtCard(item: Item, progress: Float, onClick: () -> Unit, onLong: () -> Unit, modifier: Modifier = Modifier) {
+internal fun YtCard(item: Item, progress: Float, onClick: () -> Unit, onLong: () -> Unit, modifier: Modifier = Modifier, preview: Boolean = false) {
     val focused = remember { mutableStateOf(false) }
     val scale = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
@@ -132,6 +168,8 @@ internal fun YtCard(item: Item, progress: Float, onClick: () -> Unit, onLong: ()
         ) {
             Box(Modifier.fillMaxSize()) {
                 AsyncImage(thumbFor(item, big = true), item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                // Rest on a video for a moment: it plays right in the card (with sound unless turned off).
+                if (preview) CardPreview(item, focused.value)
                 val badge = if (item.isLive) "TRỰC TIẾP" else formatDuration(item.duration)
                 if (badge.isNotBlank()) Text(badge, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = Color.White,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).background(if (item.isLive) C.Red else Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
@@ -144,7 +182,51 @@ internal fun YtCard(item: Item, progress: Float, onClick: () -> Unit, onLong: ()
         Text(item.title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold, lineHeight = 19.sp), color = C.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(4.dp))
         Text(item.author, style = MaterialTheme.typography.labelMedium, color = C.Text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        val meta = listOfNotNull(if (item.views >= 0) "${formatCount(item.views)} lượt xem" else null, item.uploaded).joinToString(" • ")
+        // No "0 lượt xem" (unknown for items from the account API) and no raw ISO dates.
+        val meta = listOfNotNull(if (item.views > 0) "${formatCount(item.views)} lượt xem" else null, vn.aio.core.model.uploadedLabel(item.uploaded)).joinToString(" • ")
         if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.labelMedium, color = C.Text3, maxLines = 1)
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+private fun CardPreview(item: Item, focused: Boolean) {
+    if (!vn.songtv.app.data.Prefs.heroTrailer) return
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var active by remember { mutableStateOf(false) }
+    LaunchedEffect(focused) {
+        if (focused) {
+            kotlinx.coroutines.delay(2500)
+            active = vn.songtv.app.player.Preview.start(ctx, item)
+        } else if (active) { active = false; vn.songtv.app.player.Preview.stop() }
+    }
+    val showing by vn.songtv.app.player.Preview.showing.collectAsState()
+    val visible = active && focused && showing == item.key
+    val alpha by androidx.compose.animation.core.animateFloatAsState(if (visible) 1f else 0f, tween(400), label = "pv")
+    if (active) androidx.compose.ui.viewinterop.AndroidView(
+        factory = { c -> android.view.TextureView(c).also { vn.songtv.app.player.Preview.get(c).setVideoTextureView(it) } },
+        modifier = Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha },
+        onRelease = { tv -> vn.songtv.app.player.Preview.get(tv.context).clearVideoTextureView(tv) },
+    )
+}
+
+/** A Short in the YouTube home: tall 9:16 card with its title underneath, like the YouTube app. */
+@Composable
+private fun ShortCard(item: Item, modifier: Modifier, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Column(modifier.width(176.dp)) {
+        Surface(
+            onClick = onClick,
+            modifier = Modifier.size(176.dp, 313.dp).onFocusChanged { focused = it.isFocused },
+            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
+            colors = ClickableSurfaceDefaults.colors(containerColor = C.Surface2, focusedContainerColor = C.Surface2),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
+            border = ClickableSurfaceDefaults.border(focusedBorder = androidx.tv.material3.Border(androidx.compose.foundation.BorderStroke(3.dp, Color.White), shape = RoundedCornerShape(14.dp))),
+        ) {
+            AsyncImage(item.thumb ?: thumbFor(item, big = true), item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(item.title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold, lineHeight = 18.sp),
+            color = if (focused) Color.White else C.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

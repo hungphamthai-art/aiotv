@@ -171,18 +171,41 @@ fun formatCount(n: Long): String = when {
     else -> n.toString()
 }
 
+/**
+ * Upload time as people read it: "3 giờ trước", "2 tuần trước". ISO dates from the YouTube API /
+ * Takeout ("2026-12-17T09:09:13+00:00") are converted; text that already reads well is kept.
+ */
+fun uploadedLabel(raw: String?, now: Long = System.currentTimeMillis()): String? {
+    if (raw.isNullOrBlank()) return null
+    val ms = runCatching { java.time.OffsetDateTime.parse(raw).toInstant().toEpochMilli() }.getOrNull()
+        ?: runCatching { java.time.Instant.parse(raw).toEpochMilli() }.getOrNull()
+        ?: runCatching { java.time.LocalDate.parse(raw.take(10)).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli() }.getOrNull()
+            ?.takeIf { raw.length <= 10 || raw[10] == 'T' }
+        ?: return raw
+    val sec = ((now - ms) / 1000).coerceAtLeast(0)
+    return when {
+        sec < 60 -> "vừa xong"
+        sec < 3600 -> "${sec / 60} phút trước"
+        sec < 86_400 -> "${sec / 3600} giờ trước"
+        sec < 7 * 86_400 -> "${sec / 86_400} ngày trước"
+        sec < 30 * 86_400 -> "${sec / (7 * 86_400)} tuần trước"
+        sec < 365 * 86_400 -> "${sec / (30 * 86_400)} tháng trước"
+        else -> "${sec / (365 * 86_400)} năm trước"
+    }
+}
+
 fun Item.subtitle(): String = buildList {
     if (author.isNotBlank()) add(author)
     if (isLive) add("● TRỰC TIẾP")
     else {
-        if (views >= 0 && kind == Kind.VIDEO) add("${formatCount(views)} lượt xem")
-        if (!uploaded.isNullOrBlank() && kind == Kind.VIDEO) add(uploaded)
+        if (views > 0 && kind == Kind.VIDEO) add("${formatCount(views)} lượt xem")
+        if (kind == Kind.VIDEO) uploadedLabel(uploaded)?.let { add(it) }
     }
     if ((kind == Kind.PLAYLIST || kind == Kind.ALBUM) && count > 0) add("$count bài")
     if ((kind == Kind.CHANNEL || kind == Kind.ARTIST) && count > 0) add("${formatCount(count)} người đăng ký")
     if (isTitle) {
         year?.let { add(it) }
-        genres?.let { add(it) }
+        genres?.let { add(GenreVi.list(it)) }
         runtime?.let { add(it) }
     }
 }.joinToString(" • ")

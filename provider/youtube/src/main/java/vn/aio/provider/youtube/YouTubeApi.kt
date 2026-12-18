@@ -66,6 +66,37 @@ object YouTubeApi {
         rows
     }
 
+    /** A channel as a card (name, avatar, subscribers) — one page load, no tabs. */
+    suspend fun channelItem(url: String): Item? = io {
+        runCatching {
+            val info = ChannelInfo.getInfo(yt, url)
+            Item(url = url, title = info.name, thumb = Item.bestImage(info.avatars, 240), kind = Kind.CHANNEL, count = info.subscriberCount)
+        }.getOrNull()
+    }
+
+    /** "Những kênh bạn xem nhiều nhất": channels with the most videos in the Google watch history. */
+    suspend fun topChannels(max: Int = 12): List<Item> = coroutineScope {
+        Library.ready.await()
+        val known = Library.channels.value.associateBy { it.url }
+        val top = Library.googleHistory.value.filter { it.kind == Kind.VIDEO && !it.authorUrl.isNullOrBlank() }
+            .groupingBy { it.authorUrl!! }.eachCount().entries.sortedByDescending { it.value }.take(max).map { it.key }
+        val gate = kotlinx.coroutines.sync.Semaphore(4)
+        top.map { u ->
+            async {
+                known[u]?.takeIf { !it.thumb.isNullOrBlank() && it.count > 0 }
+                    ?: gate.let { g -> g.acquire(); try { channelItem(u) } finally { g.release() } }
+                    ?: known[u]
+            }
+        }.awaitAll().filterNotNull()
+    }
+
+    /** "Nghe lại": songs played most (Google history), then the saved music library. */
+    fun listenAgain(max: Int = 30): List<Item> {
+        val songs = Library.googleHistory.value.filter { it.kind == Kind.SONG }
+        return (songs.sortedByDescending { it.count }.take(max) + songs.take(max) + Library.googleMusicLibrary.value)
+            .distinctBy { it.key }.take(max)
+    }
+
     /** Videos YouTube lists next to [url] ("up next"), streams only. */
     suspend fun related(url: String): List<Item> = stream(url).relatedItems.mapNotNull { Item.from(it) }.filter { it.isStream }
 
@@ -74,27 +105,48 @@ object YouTubeApi {
      * videos watched here. "Dành cho bạn" blends what YouTube lists next to several of them;
      * then one "because you liked / watched" row for the newest of each.
      */
+    /** "Làm mới" on the YouTube home: each round picks other seeds and skips what was shown before. */
+    @Volatile var refreshRound = 0
+    private val shownForYou = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+
     suspend fun forYouVideos(liked: List<Item>, watchedHere: List<Item> = emptyList()): List<Row> = coroutineScope {
         Library.ready.await()
         // Account signals only: Google watch history (recent + most watched) and liked videos.
         val gh = (watchedHere + Library.googleHistory.value).filter { it.kind == Kind.VIDEO }.distinctBy { it.key }
         val watched = (gh.take(12) + gh.sortedByDescending { it.count }.take(12)).distinctBy { it.key }
         val likedKeys = liked.map { it.key }.toSet()
-        val seeds = Recommender.seeds(liked.take(20), watched.take(20), 7)
+        val round = refreshRound
+        val seeds = if (round == 0) Recommender.seeds(liked.take(20), watched.take(20), 7)
+        else {
+            val r = kotlin.random.Random(round * 7919L + System.currentTimeMillis() / 60_000)
+            val wPool = (gh.take(40) + gh.sortedByDescending { it.count }.take(40)).distinctBy { it.key }
+            Recommender.seeds(liked.take(80).shuffled(r).take(20), wPool.shuffled(r).take(20), 7)
+        }
         if (seeds.isEmpty()) return@coroutineScope emptyList()
         val gate = kotlinx.coroutines.sync.Semaphore(3)
         val lists = seeds.map { (seed, w) ->
             async { gate.acquire(); try { Triple(seed, w, runCatching { related(seed.url) }.getOrDefault(emptyList())) } finally { gate.release() } }
         }.awaitAll()
-        val exclude = (liked + gh.take(500)).map { it.key }.toSet()
+        val exclude = (liked + gh.take(500)).map { it.key }.toSet() + (if (round > 0) synchronized(shownForYou) { shownForYou.toSet() } else emptySet())
         val favs = Library.channels.value.map { it.url.substringAfterLast('/') }.toSet()
         val rows = mutableListOf<Row>()
         Recommender.blend(lists.map { Recommender.Seeded(it.third, it.second) }, exclude, favs, limit = 48)
-            .takeIf { it.size >= 6 }?.let { rows += Row("Dành cho bạn", it, big = true, id = "youtube:foryou", source = "youtube") }
-        val firstLiked = lists.firstOrNull { it.first.key in likedKeys && it.third.isNotEmpty() }
-        val firstWatched = lists.firstOrNull { it.first.key !in likedKeys && it.third.isNotEmpty() }
-        firstLiked?.let { (s, _, l) -> rows += Row("Vì bạn đã thích \"${s.title.take(40)}\"", l.filter { it.key !in exclude }, id = "youtube:likedrel:${s.key}", source = "youtube") }
-        firstWatched?.let { (s, _, l) -> rows += Row("Vì bạn đã xem \"${s.title.take(40)}\"", l.filter { it.key !in exclude }, id = "youtube:related:${s.key}", source = "youtube") }
+            .also { synchronized(shownForYou) { it.forEach { v -> shownForYou += v.key }; while (shownForYou.size > 1500) shownForYou.remove(shownForYou.first()) } }
+            .takeIf { it.size >= 6 }?.let { all ->
+                // Two or three rows of recommendations before anything else (16 each).
+                val names = listOf("Đề xuất", "Đề xuất thêm", "Đề xuất mới")
+                all.chunked(16).filter { it.size >= 6 }.take(3).forEachIndexed { i, part ->
+                    rows += Row(names[i], part, big = i == 0, id = "youtube:foryou" + (if (i == 0) "" else ":$i"), source = "youtube")
+                }
+            }
+        // Topic rows like the YouTube app: "<kênh> và các chủ đề khác", one per seed, no repeats.
+        val used = HashSet<String>(rows.flatMap { r -> r.items.map { it.key } })
+        val seenAuthors = HashSet<String>()
+        lists.filter { it.third.isNotEmpty() && it.first.author.isNotBlank() }.forEach { (s, _, l) ->
+            if (!seenAuthors.add(s.author.lowercase())) return@forEach
+            val items = l.filter { it.key !in exclude && it.key !in used }.take(20)
+            if (items.size >= 5) { used += items.map { it.key }; rows += Row("${s.author} và các chủ đề khác", items, id = "youtube:topic:${s.key}", source = "youtube") }
+        }
         rows.filter { it.items.size >= 4 }
     }
 

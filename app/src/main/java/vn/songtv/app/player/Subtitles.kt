@@ -200,9 +200,22 @@ object Subs {
         val pref = TitleMemory.subLang(PlayerManager.current.value) ?: Prefs.subLang
         if (pref == "off") { select(SubChoice.Off, remember = false); return }
         val want = Lang.code(pref.ifBlank { "vi" })
-        val pick = embedded.firstOrNull { Lang.code(it.lang) == want } ?: external.firstOrNull { Lang.code(it.lang) == want }
+        // The same subtitle as last time for this film / series (same add-on or same embedded track),
+        // then any of that language.
+        val src = TitleMemory.subSrc(PlayerManager.current.value)
+        val same = embedded.filter { Lang.code(it.lang) == want } + external.filter { Lang.code(it.lang) == want }
+        val pick = same.firstOrNull { srcKey(it) == src }
+            ?: src?.let { s -> if (s.startsWith("ext:")) same.firstOrNull { it is SubChoice.External } else same.firstOrNull { it is SubChoice.Embedded } }
+            ?: same.firstOrNull()
         if (pick != null) select(pick, remember = false)
         else if (embedded.isNotEmpty() || external.isNotEmpty()) message.value = "Không có phụ đề ${Lang.name(want)}. Bấm Menu → Phụ đề để chọn ngôn ngữ khác."
+    }
+
+    /** Identifies which subtitle this is, independent of the episode (add-on name / track label). */
+    fun srcKey(c: SubChoice): String = when (c) {
+        SubChoice.Off -> ""
+        is SubChoice.Embedded -> "emb:" + c.track.label
+        is SubChoice.External -> "ext:" + c.ref.label
     }
 
     /** Picks a subtitle; [remember] stores its language as the default for the next videos. */
@@ -211,7 +224,7 @@ object Subs {
         if (remember) {
             val code = if (c is SubChoice.Off) "off" else Lang.code(c.lang)
             Prefs.subLang = code
-            PlayerManager.current.value?.let { TitleMemory.saveSub(it, code) }
+            PlayerManager.current.value?.let { TitleMemory.saveSub(it, code, srcKey(c)) }
         }
         text.value = ""; ticker?.cancel(); cues = emptyList()
         when (c) {

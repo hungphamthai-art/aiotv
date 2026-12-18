@@ -608,8 +608,8 @@ private fun EpisodeCard(ep: Item, meta: vn.aio.core.model.Episode?, current: Boo
             progress?.takeIf { !watched && it.fraction > 0.01f && it.dur > 0 }?.let { "còn ${((it.dur - it.pos) / 60_000).coerceAtLeast(1)} phút" },
         ).joinToString("  ·  ")
         if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.labelMedium, color = C.Text3, maxLines = 1)
-        val ov = meta?.overview ?: ep.description
-        if (!ov.isNullOrBlank()) Text(ov, style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp), color = C.Text2, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        val ov by vn.songtv.app.data.rememberVi(meta?.overview ?: ep.description)
+        if (!ov.isNullOrBlank()) Text(ov!!, style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp), color = C.Text2, maxLines = 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 4.dp))
     }
 }

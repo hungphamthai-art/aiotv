@@ -70,14 +70,35 @@ class YouTubeProvider(private val account: YouTubeAccount? = null) : MediaProvid
             val here = acc?.let { a -> runCatching { a.watchedHere() }.getOrNull() }.orEmpty()
             val personal = async { runCatching { YouTubeApi.forYouVideos(likedAll, here) }.getOrDefault(emptyList()) }
             val home = async { yt { YouTubeApi.videoHome(includeLive = false) } }
+            val shortsTopics = (Library.googleHistory.value.filter { it.kind == Kind.VIDEO } + likedAll)
+                .groupingBy { it.author }.eachCount().filterKeys { it.isNotBlank() }.entries.sortedByDescending { it.value }.take(4).map { it.key }
+            val shorts = async { runCatching { YouTubeApi.shorts(shortsTopics) }.getOrDefault(emptyList()) }
+            val channels = async { runCatching { YouTubeApi.topChannels() }.getOrDefault(emptyList()) }
             val p = personal.await(); val h = home.await()
-            val subs = h.filter { it.id == "youtube:subscriptions" }; val again = h.filter { it.id == "youtube:again" }
-            val trending = h - subs.toSet() - again.toSet()
-            // Order: for you, new from subscriptions, because you liked, watch again, because you watched, yours, trending.
-            (p.take(1) + subs + p.drop(1).take(1) + again + p.drop(2) + listOfNotNull(
-                likedAll.takeIf { it.isNotEmpty() }?.let { Row("Video đã thích trên YouTube", it, id = "youtube:account:liked") },
-                lists.await()?.let { Row("Playlist của bạn", it, id = "youtube:account:playlists") },
-            ) + trending).map { it.copy(source = id, id = if (it.id == it.title) "youtube:${it.title}" else it.id) }
+            val subs = h.filter { it.id == "youtube:subscriptions" }.map { it.copy(title = "Tải lên gần đây") }
+            val again = h.filter { it.id == "youtube:again" }
+            val trending = h - h.filter { it.id == "youtube:subscriptions" }.toSet() - again.toSet()
+            val forYou = p.filter { it.id.startsWith("youtube:foryou") }
+            val topics = p.filter { it.id.startsWith("youtube:topic:") }
+            // Same order as the YouTube app on TV: Đề xuất, Tải lên gần đây, Shorts, topic rows, the
+            // channels watched most, more suggestions, Nghe lại, watch again, Đề xuất mới, yours, trending.
+            val out = ArrayList<Row>()
+            forYou.getOrNull(0)?.let { out += it }
+            out += subs
+            shorts.await().takeIf { it.size >= 4 }?.let { out += Row("Shorts", it, id = "youtube:shorts") }
+            topics.getOrNull(0)?.let { out += it }
+            channels.await().takeIf { it.size >= 3 }?.let { out += Row("Những kênh bạn xem nhiều nhất", it, id = "youtube:topchannels") }
+            topics.getOrNull(1)?.let { out += it }
+            forYou.getOrNull(1)?.let { out += it }
+            YouTubeApi.listenAgain().takeIf { it.size >= 4 }?.let { out += Row("Nghe lại", it, id = "youtube:listenagain") }
+            topics.getOrNull(2)?.let { out += it }
+            out += again
+            forYou.getOrNull(2)?.let { out += it }
+            out += topics.drop(3)
+            likedAll.takeIf { it.isNotEmpty() }?.let { out += Row("Video đã thích trên YouTube", it, id = "youtube:account:liked") }
+            lists.await()?.let { out += Row("Playlist của bạn", it, id = "youtube:account:playlists") }
+            out += trending
+            out.map { it.copy(source = id, id = if (it.id == it.title) "youtube:${it.title}" else it.id) }
         }
         // Live TV area: YouTube live streams (IPTV rows come from the IPTV provider).
         Section.LIVE_TV -> listOf(Row("YouTube đang phát trực tiếp", yt { YouTubeApi.kiosk("live") }, id = "youtube:live", source = id))

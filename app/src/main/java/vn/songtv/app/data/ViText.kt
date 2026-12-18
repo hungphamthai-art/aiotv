@@ -1,0 +1,101 @@
+package vn.songtv.app.data
+
+import android.content.Context
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.produceState
+import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.Translation
+import com.google.mlkit.nl.translate.Translator
+import com.google.mlkit.nl.translate.TranslatorOptions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
+
+/**
+ * Synopses in Vietnamese: catalogs (Cinemeta) only have English, so English text is translated on
+ * the TV with Google ML Kit (free, offline once its ~30 MB English→Vietnamese model is downloaded).
+ * Results are kept on disk, so a synopsis is translated only once. Until the model is ready, or if
+ * translating fails, the original text is shown — never an empty space.
+ */
+object ViText {
+    private var dir: File? = null
+    private val mem = LinkedHashMap<String, String>(512, 0.75f, true)
+    private val lock = Mutex()
+    private var translator: Translator? = null
+    @Volatile private var ready = false
+    @Volatile private var failed = false
+
+    fun init(ctx: Context) { dir = File(ctx.filesDir, "vi_text").apply { mkdirs() }; load() }
+
+    private fun file() = dir?.let { File(it, "cache.json") }
+
+    private fun load() = runCatching {
+        val f = file() ?: return@runCatching
+        if (!f.exists()) return@runCatching
+        val o = JSONObject(f.readText())
+        o.keys().forEach { k -> mem[k] = o.getString(k) }
+    }
+
+    private fun save() = runCatching {
+        val o = JSONObject()
+        mem.entries.toList().takeLast(4000).forEach { (k, v) -> o.put(k, v) }
+        file()?.writeText(o.toString())
+    }
+
+    private val viChars = Regex("[ăâđêôơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]", RegexOption.IGNORE_CASE)
+
+    /** Already Vietnamese (or not really text): leave it alone. */
+    fun looksVietnamese(t: String) = viChars.findAll(t).take(3).count() >= 3
+
+    /** Cached translation, if this text was translated before (no work). */
+    fun cached(text: String?): String? = text?.let { synchronized(mem) { mem[it.trim()] } }
+
+    private suspend fun client(): Translator? {
+        if (failed) return null
+        translator?.let { if (ready) return it }
+        val t = translator ?: Translation.getClient(
+            TranslatorOptions.Builder().setSourceLanguage(TranslateLanguage.ENGLISH).setTargetLanguage(TranslateLanguage.VIETNAMESE).build()
+        ).also { translator = it }
+        val ok = suspendCoroutine<Boolean> { c ->
+            t.downloadModelIfNeeded(DownloadConditions.Builder().build())
+                .addOnSuccessListener { c.resume(true) }.addOnFailureListener { c.resume(false) }
+        }
+        ready = ok
+        if (!ok) failed = true
+        return if (ok) t else null
+    }
+
+    /** [text] in Vietnamese (translated once, then from the cache); the original on any problem. */
+    suspend fun vi(text: String?): String? {
+        if (text.isNullOrBlank() || !Prefs.translateVi) return text
+        val key = text.trim()
+        cached(key)?.let { return it }
+        if (looksVietnamese(key)) return text
+        return lock.withLock {
+            cached(key)?.let { return@withLock it }
+            val t = client() ?: return@withLock text
+            val out = suspendCoroutine<String?> { c ->
+                t.translate(key).addOnSuccessListener { c.resume(it) }.addOnFailureListener { c.resume(null) }
+            }
+            if (out.isNullOrBlank()) text
+            else {
+                synchronized(mem) { mem[key] = out }
+                withContext(Dispatchers.IO) { save() }
+                out
+            }
+        }
+    }
+}
+
+/** Shows [text] at once (or its cached Vietnamese), then switches to the Vietnamese when ready. */
+@Composable
+fun rememberVi(text: String?): State<String?> = produceState(ViText.cached(text) ?: text, text) {
+    value = ViText.vi(text)
+}

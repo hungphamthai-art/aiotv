@@ -128,6 +128,11 @@ object Prefs {
         get() = tick.intValue.let { sp.getInt("perfMode", 0) }
         set(v) { sp.edit().putInt("perfMode", v).apply(); bump() }
 
+    /** Translate English synopses to Vietnamese on the TV (ML Kit). */
+    var translateVi: Boolean
+        get() = tick.intValue.let { sp.getBoolean("translateVi", true) }
+        set(v) { sp.edit().putBoolean("translateVi", v).apply(); bump() }
+
     /** Per-title memory (player/TitleMemory): JSON per film or series. */
     fun memo(key: String): String? = sp.getString("tm:$key", null)
     fun setMemo(key: String, v: String) { sp.edit().putString("tm:$key", v).apply() }
@@ -156,6 +161,11 @@ object Prefs {
         set(v) { sp.edit().putString("lastSource", v).apply(); bump() }
 
     /** Muted trailer in the hero after the focus rests on a title (Netflix-style). */
+    /** Trailers and video previews play with sound. */
+    var previewSound: Boolean
+        get() = tick.intValue.let { sp.getBoolean("previewSound", true) }
+        set(v) { sp.edit().putBoolean("previewSound", v).apply(); bump() }
+
     var heroTrailer: Boolean
         get() = tick.intValue.let { sp.getBoolean("heroTrailer", true) }
         set(v) { sp.edit().putBoolean("heroTrailer", v).apply(); bump() }

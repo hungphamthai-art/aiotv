@@ -182,7 +182,8 @@ fun DetailScreen(item: Item) {
                             it.runtime?.let { r -> Text(r.replace(Regex("(?i)\\s*min(utes?)?"), " phút").replace(Regex("(?i)(\\d+)\\s*h\\b"), "$1 giờ"), style = MaterialTheme.typography.titleMedium, color = C.Text2) }
                             it.rating?.let { r -> Badge("IMDb $r", Color(0xFFF5C518)) }
                         }
-                        it.description?.let { d ->
+                        val descVi by vn.songtv.app.data.rememberVi(it.description)
+                        descVi?.let { d ->
                             Text(d, style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold),
                                 color = C.Text, maxLines = 6, overflow = TextOverflow.Ellipsis)
                         }
@@ -200,7 +201,7 @@ fun DetailScreen(item: Item) {
                         if (m != null && m.director.isNotEmpty()) PeopleLine("Đạo diễn: ", m.director.joinToString(", "), "", Modifier.padding(horizontal = 4.dp))
                         val genres = it.genres?.split(",")?.map { g -> g.trim() }?.filter { g -> g.isNotEmpty() }.orEmpty()
                         if (genres.isNotEmpty()) {
-                            val names = remember(genres, it.kind) { val list = Media.genres(if (it.kind == Kind.SERIES) Kind.SERIES else Kind.MOVIE); genres.map { g -> list.firstOrNull { x -> x.first == g }?.second ?: g } }
+                            val names = remember(genres, it.kind) { val list = Media.genres(if (it.kind == Kind.SERIES) Kind.SERIES else Kind.MOVIE); genres.map { g -> list.firstOrNull { x -> x.first == g }?.second ?: vn.aio.core.model.GenreVi.name(g) } }
                             PeopleLine("Thể loại: ", names.joinToString(", "), "", Modifier.padding(horizontal = 4.dp))
                         }
                         Text("Thông tin phim từ Cinemeta · phát qua add-on Stremio hoặc Jellyfin của bạn.", style = MaterialTheme.typography.labelSmall, color = C.Text3, modifier = Modifier.padding(horizontal = 4.dp))
@@ -271,7 +272,8 @@ private fun Episodes(show: Item, eps: List<Episode>) {
                         }
                         Spacer(Modifier.height(8.dp))
                         Text("${e.episode}. ${e.title}", style = MaterialTheme.typography.labelLarge, color = C.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        e.overview?.let { o -> Text(o, style = MaterialTheme.typography.bodySmall, color = C.Text3, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                        val ovVi by vn.songtv.app.data.rememberVi(e.overview)
+                        ovVi?.let { o -> Text(o, style = MaterialTheme.typography.bodySmall, color = C.Text3, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                     }
                 }
             }

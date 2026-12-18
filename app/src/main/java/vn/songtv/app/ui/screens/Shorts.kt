@@ -1,5 +1,12 @@
 package vn.songtv.app.ui.screens
 
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Comment
+import androidx.compose.material.icons.rounded.ThumbUpOffAlt
+import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.CircleShape
 import android.view.KeyEvent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -151,48 +158,75 @@ fun ShortsScreen() {
             l == null -> Text("Đang tải Shorts…", Modifier.align(Alignment.Center), style = MaterialTheme.typography.titleMedium, color = C.Text2)
             l.isEmpty() -> Text(err ?: "Chưa có Shorts. Đăng nhập YouTube hoặc đăng ký thêm kênh để có gợi ý.",
                 Modifier.align(Alignment.Center).padding(48.dp), style = MaterialTheme.typography.titleMedium, color = C.Text2)
-            else -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                // Left: position in the feed and how to move.
-                Column(Modifier.width(220.dp).padding(end = 28.dp), horizontalAlignment = Alignment.End) {
-                    Icon(Icons.Rounded.KeyboardArrowUp, null, Modifier.size(34.dp), tint = if (idx > 0) C.Text2 else Color(0x33FFFFFF))
-                    Text("${idx + 1} / ${l.size}", style = MaterialTheme.typography.titleMedium, color = C.Text2)
-                    Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(34.dp), tint = if (idx < l.lastIndex) C.Text2 else Color(0x33FFFFFF))
-                }
-                // The short: 9:16, full height, slides up / down when changing.
-                Box(Modifier.fillMaxHeight().padding(vertical = 18.dp).aspectRatio(9f / 16f).clip(RoundedCornerShape(18.dp)).background(Color.Black)) {
-                    AndroidView({ view }, Modifier.fillMaxSize())
-                    AnimatedContent(
-                        targetState = idx,
-                        transitionSpec = {
-                            (slideInVertically(tween(320)) { h -> h * dir } + fadeIn(tween(200))) togetherWith
-                                (slideOutVertically(tween(320)) { h -> -h * dir } + fadeOut(tween(220)))
-                        }, label = "short",
-                    ) { i ->
-                        // The cover shows while the next video loads, then fades to the video.
-                        val showCover = loading || cur?.key != l.getOrNull(i)?.key
-                        if (showCover) AsyncImage(l.getOrNull(i)?.thumb, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                        else Box(Modifier.fillMaxSize())
-                    }
-                    if (paused) Icon(Icons.Rounded.Pause, "Tạm dừng", Modifier.align(Alignment.Center).size(64.dp).background(Color(0x66000000), RoundedCornerShape(32.dp)).padding(12.dp), tint = Color.White)
-                    Box(Modifier.align(Alignment.BottomCenter).fillMaxSize().background(Brush.verticalGradient(0.7f to Color.Transparent, 1f to Color(0xAA000000))))
-                }
-                // Right: full title, channel, like.
+            else -> Box(Modifier.fillMaxSize()) {
                 val it = l.getOrNull(idx)
-                Column(Modifier.width(300.dp).padding(start = 28.dp)) {
-                    Text(it?.title ?: "", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = C.Text, maxLines = 5, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.height(8.dp))
-                    Text(it?.author ?: "", style = MaterialTheme.typography.titleSmall, color = C.Text2, maxLines = 1)
-                    Spacer(Modifier.height(18.dp))
-                    val liked = it != null && favs.any { f -> f.key == it.key }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, null, Modifier.size(26.dp), tint = if (liked) Nx.Violet else C.Text2)
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (liked) "Đã thích" else "► Thích", style = MaterialTheme.typography.labelLarge, color = C.Text2)
+                val liked = it != null && favs.any { f -> f.key == it.key }
+                Row(Modifier.align(Alignment.Center).fillMaxHeight().padding(vertical = 20.dp), verticalAlignment = Alignment.Bottom) {
+                    // The short: 9:16, full height, slides up / down when changing; channel and title on it.
+                    Box(Modifier.fillMaxHeight().aspectRatio(9f / 16f).clip(RoundedCornerShape(20.dp)).background(Color.Black)) {
+                        AndroidView({ view }, Modifier.fillMaxSize())
+                        AnimatedContent(
+                            targetState = idx,
+                            transitionSpec = {
+                                (slideInVertically(tween(320)) { h -> h * dir } + fadeIn(tween(200))) togetherWith
+                                    (slideOutVertically(tween(320)) { h -> -h * dir } + fadeOut(tween(220)))
+                            }, label = "short",
+                        ) { i ->
+                            // The cover shows while the next video loads, then fades to the video.
+                            val showCover = loading || cur?.key != l.getOrNull(i)?.key
+                            if (showCover) AsyncImage(l.getOrNull(i)?.thumb, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            else Box(Modifier.fillMaxSize())
+                        }
+                        if (paused) Icon(Icons.Rounded.PlayArrow, "Tiếp tục", Modifier.align(Alignment.Center).size(76.dp)
+                            .background(Color(0x80000000), CircleShape).padding(14.dp), tint = Color.White)
+                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.62f to Color.Transparent, 1f to Color(0xD9000000))))
+                        // Channel + title over the bottom of the video, like the YouTube app.
+                        Column(Modifier.align(Alignment.BottomStart).padding(start = 18.dp, end = 18.dp, bottom = 22.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(32.dp).clip(CircleShape).background(Nx.Violet), contentAlignment = Alignment.Center) {
+                                    Text(it?.author?.trim()?.firstOrNull()?.uppercase() ?: "", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = Color.White)
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Text("@" + (it?.author ?: "").replace(" ", ""), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text(it?.title ?: "", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = Color.White,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        // Playback progress along the bottom edge.
+                        var frac by remember { mutableStateOf(0f) }
+                        LaunchedEffect(idx) { while (true) { val p = PlayerManager.exo; frac = if (p.duration > 0) p.currentPosition.toFloat() / p.duration else 0f; kotlinx.coroutines.delay(200) } }
+                        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color(0x40FFFFFF))) {
+                            Box(Modifier.fillMaxWidth(frac.coerceIn(0f, 1f)).fillMaxHeight().background(Color.White))
+                        }
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Text("◄ Kênh   •   OK tạm dừng   •   ▲▼ lướt", style = MaterialTheme.typography.labelMedium, color = C.Text3)
+                    // Right rail: round actions with their names, like YouTube Shorts.
+                    Column(Modifier.padding(start = 20.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        ShortAction(if (liked) Icons.Rounded.ThumbUp else Icons.Rounded.ThumbUpOffAlt, if (liked) "Đã thích" else "Thích", active = liked)
+                        ShortAction(Icons.Rounded.Person, "Kênh")
+                        ShortAction(if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (paused) "Phát" else "Dừng")
+                    }
+                }
+                // Far right: previous / next, as on YouTube for TV.
+                Column(Modifier.align(Alignment.CenterEnd).padding(end = 48.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Icon(Icons.Rounded.KeyboardArrowUp, "Trước", Modifier.size(52.dp).background(Color(if (idx > 0) 0x33FFFFFF else 0x14FFFFFF), CircleShape).padding(10.dp),
+                        tint = if (idx > 0) Color.White else Color(0x55FFFFFF))
+                    Icon(Icons.Rounded.KeyboardArrowDown, "Tiếp", Modifier.size(52.dp).background(Color(if (idx < l.lastIndex) 0x33FFFFFF else 0x14FFFFFF), CircleShape).padding(10.dp),
+                        tint = if (idx < l.lastIndex) Color.White else Color(0x55FFFFFF))
                 }
             }
         }
+    }
+}
+
+/** One round button of the Shorts rail (remote: ► like, ◄ channel, OK pause / play). */
+@Composable
+private fun ShortAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, active: Boolean = false) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, label, Modifier.size(56.dp).background(if (active) Color.White else Color(0x2EFFFFFF), CircleShape).padding(14.dp),
+            tint = if (active) Color.Black else Color.White)
+        Spacer(Modifier.height(6.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = C.Text)
     }
 }

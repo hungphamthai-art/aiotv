@@ -55,6 +55,7 @@ class App : Application(), SingletonImageLoader.Factory {
             )
         }
         Prefs.init(this)
+        vn.songtv.app.data.ViText.init(this)
         vn.aio.core.designsystem.Motion.level = effectivePerfMode()
         Library.init(java.io.File(filesDir, "library"))
         // 2.2.0, asked by the owner: YouTube suggestions come from the Google account, so what was

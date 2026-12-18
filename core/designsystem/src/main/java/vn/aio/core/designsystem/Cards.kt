@@ -90,7 +90,7 @@ fun Item.cardShape(): CardShape = when (kind) {
 
 /** Card sizes in dp on the 960×540 TV canvas. */
 object CardSize {
-    val posterW = 124.dp; val posterH = 186.dp
+    val posterW = 112.dp; val posterH = 168.dp
     val landW = 228.dp; val landH = 128.dp
     val squareW = 150.dp
     val circleW = 116.dp

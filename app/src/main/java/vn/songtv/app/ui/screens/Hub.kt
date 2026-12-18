@@ -99,6 +99,18 @@ private val gates = listOf(
  */
 @Composable
 private fun gateArt(g: Gate): List<String> = produceState(emptyList<String>(), g) {
+    if (g.mode == Mode.YOUTUBE) {
+        // Play: a random pick from videos the viewer liked and watched (Google account, Takeout
+        // history, likes here) — their own world, different every visit.
+        val acc = vn.songtv.app.App.youtubeAccount
+        val liked = if (acc.signedIn) runCatching { kotlinx.coroutines.withTimeoutOrNull(4000) { acc.likedVideos() } }.getOrNull().orEmpty() else emptyList()
+        val mine = (liked + vn.aio.core.data.Library.favorites.value + vn.aio.core.data.Library.googleHistory.value.take(400) +
+            vn.aio.core.data.Library.history.value.take(100))
+            .filter { it.isStream && !it.isLive && it.videoId != null }
+            .distinctBy { it.videoId }
+            .map { "https://i.ytimg.com/vi/${it.videoId}/hq720.jpg" }
+        if (mine.size >= 4) { value = mine.shuffled(kotlin.random.Random(System.nanoTime())).take(8); return@produceState }
+    }
     val keys = if (g.mode == Mode.CINEMA) listOf("home", "movies", "series", "anime") else listOf("youtube", "music")
     var rows = keys.flatMap { Cache.get(it).orEmpty() }
     if (rows.isEmpty()) rows = runCatching { Media.section(g.section).also { Cache.put(g.cacheKey, it) } }.getOrNull().orEmpty()

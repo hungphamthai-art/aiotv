@@ -17,6 +17,8 @@ object TitleMemory {
         val url: String = "", val source: String = "", val height: Int = 0, val hdr: String = "", val codec: String = "",
         val audio: String = "", val vietsub: Boolean = false, val group: String = "",
         val subLang: String = "", val audioLang: String = "",
+        /** Which subtitle of that language: "emb:<track label>" or "ext:<add-on label>" (the add-on / file it came from). */
+        val subSrc: String = "",
     )
 
     private val epRx = Regex(""":\d+:\d+$""")
@@ -36,13 +38,13 @@ object TitleMemory {
         val raw = Prefs.memo(titleKey(item)) ?: return null
         val o = JSONObject(raw)
         Choice(o.optString("url"), o.optString("source"), o.optInt("height"), o.optString("hdr"), o.optString("codec"),
-            o.optString("audio"), o.optBoolean("vietsub"), o.optString("group"), o.optString("subLang"), o.optString("audioLang"))
+            o.optString("audio"), o.optBoolean("vietsub"), o.optString("group"), o.optString("subLang"), o.optString("audioLang"), o.optString("subSrc"))
     }.getOrNull()
 
     private fun put(item: Item, c: Choice) {
         val o = JSONObject()
             .put("url", c.url).put("source", c.source).put("height", c.height).put("hdr", c.hdr).put("codec", c.codec)
-            .put("audio", c.audio).put("vietsub", c.vietsub).put("group", c.group).put("subLang", c.subLang).put("audioLang", c.audioLang)
+            .put("audio", c.audio).put("vietsub", c.vietsub).put("group", c.group).put("subLang", c.subLang).put("audioLang", c.audioLang).put("subSrc", c.subSrc)
         Prefs.setMemo(titleKey(item), o.toString())
     }
 
@@ -53,7 +55,8 @@ object TitleMemory {
             vietsub = isVietsub(s.title + " " + (s.description ?: "")), group = group(s.title)))
     }
 
-    fun saveSub(item: Item, lang: String) { put(item, (get(item) ?: Choice()).copy(subLang = lang)) }
+    fun saveSub(item: Item, lang: String, src: String = "") { put(item, (get(item) ?: Choice()).copy(subLang = lang, subSrc = src)) }
+    fun subSrc(item: Item?): String? = item?.let { get(it) }?.subSrc?.ifBlank { null }
     fun saveAudio(item: Item, lang: String) { put(item, (get(item) ?: Choice()).copy(audioLang = lang)) }
     fun subLang(item: Item?): String? = item?.let { get(it) }?.subLang?.ifBlank { null }
     fun audioLang(item: Item?): String? = item?.let { get(it) }?.audioLang?.ifBlank { null }
