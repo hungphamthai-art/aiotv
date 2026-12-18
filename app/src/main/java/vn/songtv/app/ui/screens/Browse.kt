@@ -288,9 +288,11 @@ private fun HeroTrailer(hero: HeroState): Boolean {
     LaunchedEffect(item?.key, enabled) {
         showing = false
         player.stop(); player.clearMediaItems()
-        val yt = item?.trailerYt
-        if (!enabled || yt == null) return@LaunchedEffect
+        if (!enabled || item == null || !item.isTitle) return@LaunchedEffect
         delay(2500)
+        // Catalog entries rarely carry the trailer; the title's details (Cinemeta meta) usually do.
+        val yt = item.trailerYt ?: runCatching { Media.details(item).let { d -> d.item.trailerYt ?: d.trailers.firstOrNull() } }.getOrNull()
+            ?: return@LaunchedEffect
         runCatching {
             val si = vn.aio.provider.youtube.YouTubeApi.stream("https://www.youtube.com/watch?v=$yt")
             val md = androidx.media3.common.MediaItem.Builder().setMediaId(yt).build()

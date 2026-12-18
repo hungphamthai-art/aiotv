@@ -81,22 +81,7 @@ fun IptvSetupScreen() {
                 style = MaterialTheme.typography.bodyLarge, color = C.Text2,
             )
             Spacer(Modifier.height(20.dp))
-            Box(
-                Modifier.fillMaxWidth().height(52.dp)
-                    .background(if (focused) Color.White else C.Surface2, RoundedCornerShape(12.dp))
-                    .border(if (focused) 0.dp else 1.dp, Color(0x22FFFFFF), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-            ) {
-                if (url.isEmpty() && !focused) Text("https://…/playlist.m3u", style = MaterialTheme.typography.titleMedium, color = C.Text3)
-                BasicTextField(
-                    value = url, onValueChange = { url = it }, singleLine = true,
-                    textStyle = MaterialTheme.typography.titleMedium.copy(color = if (focused) Color.Black else C.Text),
-                    cursorBrush = SolidColor(C.Red),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { save() }),
-                    modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
-                )
-            }
+            vn.aio.core.designsystem.TvTextField(url, { url = it }, "https://…/playlist.m3u", keyboard = KeyboardType.Uri, onDone = { save() })
             Spacer(Modifier.height(16.dp))
             Row {
                 Pill(if (busy) "Đang kiểm tra…" else "Lưu", { if (!busy) save() }, icon = Icons.Rounded.Check, primary = true)
