@@ -174,6 +174,17 @@ class ShotTest {
         vn.songtv.app.data.Prefs.vinylStyle = "classic"
         key(c, android.view.KeyEvent.KEYCODE_DPAD_RIGHT); repeat(9) { key(c, android.view.KeyEvent.KEYCODE_DPAD_RIGHT) }
         key(c, android.view.KeyEvent.KEYCODE_DPAD_CENTER); snap(c, dir, "music_settings", 40)
+        // Panels.
+        vn.songtv.app.player.PlayerManager.queue.value = listOf(song) + (1..7).map { vn.aio.core.model.Item("https://music.youtube.com/watch?v=abcdefghij$it", listOf("Phố Cũ Còn Anh", "Ngày Mai Người Ta Lấy Chồng", "Chill Cùng Mưa", "Đêm Lang Thang", "Tháng Tư Là Lời Nói Dối Của Em", "Lofi Ru Ngủ", "Hẹn Em Ở Lần Yêu Thứ 2")[it - 1], "Nexora Sessions", kind = vn.aio.core.model.Kind.SONG, thumb = bd) }
+        vn.songtv.app.data.Prefs.npLayout = "split"
+        for (p in listOf("settings", "scenes", "story", "queue")) {
+            vn.songtv.app.ui.screens.panelForTest = p
+            val c3 = Robolectric.buildActivity(MainActivity::class.java).setup()
+            c3.get().setContent { vn.aio.core.designsystem.AppTheme { vn.songtv.app.ui.screens.NowPlayingScreen() } }
+            snap(c3, dir, "panel_$p", 60)
+            c3.pause().stop().destroy()
+        }
+        vn.songtv.app.ui.screens.panelForTest = null
         vn.songtv.app.music.LyricsTiming.nowForTest = null
         c.pause().stop().destroy()
     }

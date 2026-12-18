@@ -230,7 +230,7 @@ fun NowPlayingScreen() {
     // ---- screen state ----
     val layout = Prefs.npLayout
     var controls by remember { mutableStateOf(true) }
-    var panel by remember { mutableStateOf<String?>(null) }
+    var panel by remember { mutableStateOf<String?>(panelForTest) }
     var saver by remember { mutableStateOf(false) }
     var lastInput by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var seekHint by remember { mutableLongStateOf(0L) }
@@ -291,7 +291,9 @@ fun NowPlayingScreen() {
             else Cover(art, accent, s * vinylSize)
         }
 
-        AnimatedContent(layout, transitionSpec = { fadeIn(tween(500)) togetherWith fadeOut(tween(300)) }, label = "layout") { lay ->
+        // Browsing scenes: the layout steps aside so the scene itself can be seen.
+        val layoutAlpha by animateFloatAsState(if (panel == "scenes") 0f else 1f, tween(350), label = "la")
+        AnimatedContent(layout, Modifier.graphicsLayer { alpha = layoutAlpha }, transitionSpec = { fadeIn(tween(500)) togetherWith fadeOut(tween(300)) }, label = "layout") { lay ->
             when (lay) {
                 "split" -> Row(Modifier.fillMaxSize().padding(start = 44.dp, end = 36.dp, top = 24.dp, bottom = bottomPad), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.width(380.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -366,6 +368,9 @@ fun NowPlayingScreen() {
         }
     }
 }
+
+/** Screenshot tests only: open this panel at start. */
+internal var panelForTest: String? = null
 
 /** Screenshot tests only: lyrics without the network. */
 internal var lyricsForTest: ((Item) -> List<LyricLine>?)? = null

@@ -345,6 +345,9 @@ private fun SceneRow(title: String, ids: List<String>, name: (String) -> String,
                     border = androidx.tv.material3.ClickableSurfaceDefaults.border(focusedBorder = androidx.tv.material3.Border(androidx.compose.foundation.BorderStroke(3.dp, Color.White))),
                 ) {
                     Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(sw.first), Color(sw.second))))) {
+                        // A real frame of the scene (rendered from its own shader when the app was built).
+                        if (s != null) AsyncImage("file:///android_asset/scenes/$id.jpg", null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        else if (id == Scenes.ARTWORK) AsyncImage(PlayerManager.current.value?.let { it.thumb ?: thumbFor(it, true) }, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.4f to Color.Transparent, 1f to Color(0xB3000000))))
                         Text(name(id), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = Color.White,
                             modifier = Modifier.align(Alignment.BottomStart).padding(10.dp), maxLines = 2)
