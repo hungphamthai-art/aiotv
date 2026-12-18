@@ -1,5 +1,6 @@
 package vn.songtv.app.ui.screens
 
+import androidx.compose.ui.draw.clipToBounds
 import vn.songtv.app.player.PlayerManager
 import vn.songtv.app.ui.Screen
 import vn.aio.core.designsystem.*
@@ -98,7 +99,9 @@ fun DetailScreen(item: Item) {
             val b = Brush.verticalGradient(0.4f to Color.Transparent, 1f to C.Bg)
             onDrawBehind { drawRect(l); drawRect(b) }
         })
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 84.dp, bottom = 60.dp)) {
+        // The list starts BELOW the top bar (76 dp) and is clipped there, so scrolled text never
+        // runs under the menu (it used to overlap "Trang chủ / Phim lẻ / Phim bộ").
+        LazyColumn(Modifier.fillMaxSize().padding(top = 76.dp).clipToBounds(), contentPadding = PaddingValues(top = 12.dp, bottom = 60.dp)) {
             item {
                 Column(Modifier.padding(start = 48.dp).widthIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     var logoOk by remember(it.logo) { mutableStateOf(it.logo != null) }

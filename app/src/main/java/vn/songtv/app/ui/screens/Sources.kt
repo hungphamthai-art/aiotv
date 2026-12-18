@@ -1,5 +1,9 @@
 package vn.songtv.app.ui.screens
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.material.icons.rounded.Check
 import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -185,6 +189,7 @@ private fun StreamRow(s: StreamOption, t: vn.aio.core.model.StreamTags, modifier
 fun AccountsScreen() {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 80.dp)) {
         item { ScreenTitle("Tài khoản & nguồn nội dung", "Chỉ lưu trên TV này, mã hoá bằng Android Keystore. AIO TV không có máy chủ riêng.") }
+        item { YouTubeSection() }
         item { StremioSection() }
         item {
             ServerLogin("Jellyfin", "Máy chủ phim, nhạc của bạn. Ví dụ http://192.168.1.10:8096", App.jellyfin.auth!!, needServer = true) {
@@ -313,5 +318,90 @@ private fun LocalSection() {
             (ctx as? Activity)?.requestPermissions(App.local.permissions(), 11)
         }, icon = Icons.Rounded.Folder)
         else Pill("Kiểm tra lại", { granted = App.local.granted(); Cache.clear() }, icon = Icons.Rounded.Sync)
+    }
+}
+
+
+/** QR code image for a short text (the Google device page). */
+@Composable
+private fun QrCode(text: String, size: androidx.compose.ui.unit.Dp) {
+    val bmp = remember(text) {
+        val m = com.google.zxing.qrcode.QRCodeWriter().encode(text, com.google.zxing.BarcodeFormat.QR_CODE, 360, 360,
+            mapOf(com.google.zxing.EncodeHintType.MARGIN to 1))
+        val b = android.graphics.Bitmap.createBitmap(m.width, m.height, android.graphics.Bitmap.Config.RGB_565)
+        for (x in 0 until m.width) for (y in 0 until m.height) b.setPixel(x, y, if (m[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+        b.asImageBitmap()
+    }
+    androidx.compose.foundation.Image(bmp, "Mã QR", Modifier.size(size).background(Color.White, RoundedCornerShape(10.dp)).padding(6.dp))
+}
+
+/**
+ * YouTube (Google account) — official device sign-in: scan the QR with a phone (google.com/device),
+ * type the code, approve. Needs the viewer's own Google OAuth client (built in, or entered here).
+ */
+@Composable
+private fun YouTubeSection() {
+    val acc = App.youtubeAccount
+    val state by acc.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    var msg by remember { mutableStateOf<String?>(null) }
+    var cid by remember { mutableStateOf(vn.songtv.app.data.Prefs.googleClientId) }
+    var secret by remember { mutableStateOf(vn.songtv.app.data.Prefs.googleClientSecret) }
+    Block("YouTube (tài khoản Google)", "Đăng nhập bằng điện thoại: quét mã QR, nhập mã, bấm Cho phép. Dùng cho kênh đăng ký, Thích, video đã thích, playlist. Video vẫn không quảng cáo.") {
+        when (val s = state) {
+            is AuthState.SignedIn -> {
+                Text("Đã đăng nhập: ${s.account.displayName}", style = MaterialTheme.typography.titleSmall, color = C.Text)
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Pill("Lấy kênh đăng ký", {
+                        scope.launch { msg = runCatching { acc.subscriptions().also { vn.aio.core.data.Library.importChannels(it) }.size }
+                            .fold({ "Đã thêm $it kênh đăng ký vào mục Kênh đăng ký." }, { it.message }); Cache.invalidate() }
+                    }, icon = Icons.Rounded.Sync)
+                    Pill("Đăng xuất", { scope.launch { acc.signOut(); msg = "Đã đăng xuất Google."; Cache.invalidate() } }, icon = Icons.Rounded.Logout)
+                }
+            }
+            is AuthState.Pending -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    QrCode(s.verifyUrl, 170.dp)
+                    Spacer(Modifier.width(22.dp))
+                    Column {
+                        Text("1. Quét mã bằng điện thoại (hoặc mở ${s.verifyUrl.removePrefix("https://")})", style = MaterialTheme.typography.bodyMedium, color = C.Text2)
+                        Spacer(Modifier.height(6.dp))
+                        Text("2. Nhập mã:", style = MaterialTheme.typography.bodyMedium, color = C.Text2)
+                        Text(s.userCode, style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Black, letterSpacing = 4.sp), color = Color.White)
+                        Text("3. Chọn tài khoản Google, bấm Cho phép. TV tự đăng nhập.", style = MaterialTheme.typography.bodyMedium, color = C.Text2)
+                        Spacer(Modifier.height(8.dp))
+                        Pill("Huỷ", { acc.cancel() })
+                    }
+                }
+            }
+            else -> {
+                if (!acc.configured) {
+                    Text("Cần một Client ID của Google (miễn phí, làm một lần): console.cloud.google.com → tạo dự án → bật \"YouTube Data API v3\" → " +
+                        "Credentials → Create OAuth client ID → loại \"TVs and Limited Input devices\" → dán Client ID và Client secret vào đây (hoặc gửi cho người build app để cài sẵn).",
+                        style = MaterialTheme.typography.bodySmall, color = C.Text2)
+                    Spacer(Modifier.height(8.dp))
+                    TvTextField(cid, { cid = it }, "Client ID (…apps.googleusercontent.com)")
+                    Spacer(Modifier.height(8.dp))
+                    TvTextField(secret, { secret = it }, "Client secret")
+                    Spacer(Modifier.height(10.dp))
+                    Pill("Lưu", { vn.songtv.app.data.Prefs.googleClientId = cid; vn.songtv.app.data.Prefs.googleClientSecret = secret; msg = "Đã lưu. Bấm Đăng nhập bằng điện thoại." }, icon = Icons.Rounded.Check)
+                    Spacer(Modifier.height(10.dp))
+                }
+                Pill("Đăng nhập bằng điện thoại (mã QR)", {
+                    msg = null
+                    scope.launch {
+                        runCatching { acc.startSignIn(null, null, null) }
+                            .onSuccess {
+                                msg = "Đăng nhập thành công."
+                                runCatching { vn.aio.core.data.Library.importChannels(acc.subscriptions()) }
+                                Cache.invalidate()
+                            }
+                            .onFailure { msg = it.message }
+                    }
+                }, icon = Icons.Rounded.Login, primary = true)
+            }
+        }
+        msg?.let { Spacer(Modifier.height(10.dp)); Text(it, style = MaterialTheme.typography.bodyMedium, color = C.Text) }
     }
 }

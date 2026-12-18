@@ -1,0 +1,187 @@
+package vn.aio.provider.youtube
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
+import okhttp3.FormBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import org.json.JSONObject
+import vn.aio.core.data.Accounts
+import vn.aio.core.model.Item
+import vn.aio.core.model.Kind
+import vn.aio.core.provider.Account
+import vn.aio.core.provider.AppError
+import vn.aio.core.provider.AuthMethod
+import vn.aio.core.provider.AuthProvider
+import vn.aio.core.provider.AuthState
+
+/**
+ * Google sign-in for YouTube with the official OAuth 2.0 device flow ("TVs and limited input
+ * devices"): the TV shows a code (and a QR code for google.com/device), the viewer approves on a
+ * phone. Uses the viewer's own OAuth client (Google Cloud project with YouTube Data API v3).
+ * Only the refresh token is stored, encrypted with the Android Keystore; never the password.
+ * Playback stays ad-free through NewPipe; the account is used for subscriptions, likes, playlists.
+ */
+class YouTubeAccount(
+    private val client: OkHttpClient,
+    private val accounts: Accounts,
+    /** client id / secret: from the build (local file) or entered on the TV */
+    private val credentials: () -> Pair<String, String>?,
+) : AuthProvider {
+    companion object {
+        const val ID = "youtube"
+        const val SCOPE = "https://www.googleapis.com/auth/youtube"
+        private const val API = "https://www.googleapis.com/youtube/v3"
+    }
+
+    override val method = AuthMethod.DEVICE_CODE
+    private val st = MutableStateFlow<AuthState>(accounts.account(ID)?.let { AuthState.SignedIn(it) } ?: AuthState.SignedOut)
+    override val state: StateFlow<AuthState> = st
+
+    val configured get() = credentials()?.let { it.first.isNotBlank() } == true
+
+    private var access: String? = null
+    private var accessUntil = 0L
+
+    private suspend fun post(url: String, form: Map<String, String>): JSONObject = withContext(Dispatchers.IO) {
+        val body = FormBody.Builder().apply { form.forEach { (k, v) -> add(k, v) } }.build()
+        try {
+            client.newCall(Request.Builder().url(url).post(body).build()).execute().use { JSONObject(it.body.string()) }
+        } catch (e: Exception) { throw AppError.from(e) }
+    }
+
+    /** Shows the code (state Pending) and waits until the viewer approves, refuses or it expires. */
+    override suspend fun startSignIn(server: String?, user: String?, password: CharArray?) {
+        val (id, secret) = credentials()?.takeIf { it.first.isNotBlank() } ?: throw AppError.Unavailable("Chưa có Client ID của Google (xem hướng dẫn ở mục YouTube).")
+        val d = post("https://oauth2.googleapis.com/device/code", mapOf("client_id" to id, "scope" to SCOPE))
+        d.optString("error").takeIf { it.isNotBlank() }?.let { throw AppError.Unavailable("Google từ chối: $it ${d.optString("error_description")}") }
+        val code = d.getString("device_code")
+        st.value = AuthState.Pending(d.getString("user_code"), d.optString("verification_url", "https://www.google.com/device"))
+        var interval = d.optLong("interval", 5)
+        val until = System.currentTimeMillis() + d.optLong("expires_in", 1800) * 1000
+        while (System.currentTimeMillis() < until) {
+            delay(interval * 1000)
+            val t = post("https://oauth2.googleapis.com/token", mapOf(
+                "client_id" to id, "client_secret" to secret, "device_code" to code,
+                "grant_type" to "urn:ietf:params:oauth:grant-type:device_code",
+            ))
+            when (t.optString("error")) {
+                "" -> {
+                    access = t.getString("access_token"); accessUntil = System.currentTimeMillis() + (t.optLong("expires_in", 3600) - 60) * 1000
+                    val name = runCatching { channelName() }.getOrNull() ?: "Tài khoản Google"
+                    val acc = Account(ID, name)
+                    accounts.saveSession(acc, t.optString("access_token"), t.optString("refresh_token"))
+                    st.value = AuthState.SignedIn(acc)
+                    return
+                }
+                "authorization_pending" -> {}
+                "slow_down" -> interval += 5
+                "access_denied" -> { st.value = AuthState.SignedOut; throw AppError.Unavailable("Bạn đã từ chối trên điện thoại.") }
+                else -> { st.value = AuthState.SignedOut; throw AppError.Unavailable("Đăng nhập thất bại: ${t.optString("error")}") }
+            }
+        }
+        st.value = AuthState.SignedOut
+        throw AppError.Unavailable("Mã đã hết hạn. Thử lại.")
+    }
+
+    fun cancel() { if (st.value is AuthState.Pending) st.value = AuthState.SignedOut }
+
+    override suspend fun signOut() {
+        accounts.refreshToken(ID)?.let { tok -> runCatching { post("https://oauth2.googleapis.com/revoke", mapOf("token" to tok)) } }
+        accounts.signOut(ID); access = null; st.value = AuthState.SignedOut
+    }
+
+    private suspend fun token(): String {
+        access?.takeIf { System.currentTimeMillis() < accessUntil }?.let { return it }
+        val (id, secret) = credentials() ?: throw AppError.Auth("YouTube")
+        val refresh = accounts.refreshToken(ID) ?: throw AppError.Auth("YouTube")
+        val t = post("https://oauth2.googleapis.com/token", mapOf("client_id" to id, "client_secret" to secret, "refresh_token" to refresh, "grant_type" to "refresh_token"))
+        if (t.optString("error") == "invalid_grant") { accounts.signOut(ID); st.value = AuthState.SignedOut; throw AppError.Auth("YouTube") }
+        access = t.optString("access_token").ifBlank { throw AppError.Auth("YouTube") }
+        accessUntil = System.currentTimeMillis() + (t.optLong("expires_in", 3600) - 60) * 1000
+        return access!!
+    }
+
+    private suspend fun api(method: String, path: String, body: String? = null): JSONObject {
+        val tok = token()
+        return withContext(Dispatchers.IO) {
+            val rb = Request.Builder().url("$API/$path").header("Authorization", "Bearer $tok")
+            when (method) {
+                "POST" -> rb.post((body ?: "").toRequestBody(if (body == null) null else "application/json".toMediaTypeOrNull()))
+                "DELETE" -> rb.delete()
+            }
+            client.newCall(rb.build()).execute().use { r ->
+                val txt = r.body.string()
+                if (!r.isSuccessful) throw AppError.Unavailable("YouTube API ${r.code}: " + runCatching { JSONObject(txt).getJSONObject("error").getString("message") }.getOrDefault(""))
+                if (txt.isBlank()) JSONObject() else JSONObject(txt)
+            }
+        }
+    }
+
+    val signedIn get() = st.value is AuthState.SignedIn
+
+    private suspend fun channelName(): String? =
+        api("GET", "channels?part=snippet&mine=true").optJSONArray("items")?.optJSONObject(0)?.optJSONObject("snippet")?.optString("title")
+
+    private fun thumb(sn: JSONObject?) = sn?.optJSONObject("thumbnails")?.let { t ->
+        listOf("maxres", "standard", "high", "medium", "default").firstNotNullOfOrNull { t.optJSONObject(it)?.optString("url") }
+    }
+
+    /** Channels the account is subscribed to (all pages, up to 500). */
+    suspend fun subscriptions(): List<Item> {
+        val out = ArrayList<Item>(); var page: String? = null
+        do {
+            val r = api("GET", "subscriptions?part=snippet&mine=true&maxResults=50&order=relevance" + (page?.let { "&pageToken=$it" } ?: ""))
+            val a = r.optJSONArray("items")
+            for (i in 0 until (a?.length() ?: 0)) {
+                val sn = a!!.getJSONObject(i).getJSONObject("snippet")
+                val cid = sn.getJSONObject("resourceId").optString("channelId")
+                out += Item("https://www.youtube.com/channel/$cid", sn.optString("title"), thumb = thumb(sn), kind = Kind.CHANNEL)
+            }
+            page = r.optString("nextPageToken").ifBlank { null }
+        } while (page != null && out.size < 500)
+        return out
+    }
+
+    /** Videos the account liked. */
+    suspend fun likedVideos(): List<Item> {
+        val a = api("GET", "videos?part=snippet,contentDetails&myRating=like&maxResults=50").optJSONArray("items") ?: return emptyList()
+        return List(a.length()) { a.getJSONObject(it) }.map { v ->
+            val sn = v.getJSONObject("snippet")
+            Item("https://www.youtube.com/watch?v=${v.getString("id")}", sn.optString("title"), author = sn.optString("channelTitle"),
+                authorUrl = "https://www.youtube.com/channel/${sn.optString("channelId")}", thumb = thumb(sn),
+                duration = isoSeconds(v.optJSONObject("contentDetails")?.optString("duration")), kind = Kind.VIDEO)
+        }
+    }
+
+    /** The account's own playlists. */
+    suspend fun playlists(): List<Item> {
+        val a = api("GET", "playlists?part=snippet,contentDetails&mine=true&maxResults=50").optJSONArray("items") ?: return emptyList()
+        return List(a.length()) { a.getJSONObject(it) }.map { p ->
+            val sn = p.getJSONObject("snippet")
+            Item("https://www.youtube.com/playlist?list=${p.getString("id")}", sn.optString("title"), author = sn.optString("channelTitle"),
+                thumb = thumb(sn), kind = Kind.PLAYLIST, count = p.optJSONObject("contentDetails")?.optLong("itemCount", -1) ?: -1)
+        }
+    }
+
+    /** "like", "dislike" or "none". */
+    suspend fun rating(videoId: String): String =
+        api("GET", "videos/getRating?id=$videoId").optJSONArray("items")?.optJSONObject(0)?.optString("rating") ?: "none"
+
+    suspend fun rate(videoId: String, rating: String) { api("POST", "videos/rate?id=$videoId&rating=$rating") }
+
+    suspend fun subscribe(channelId: String) {
+        api("POST", "subscriptions?part=snippet", JSONObject().put("snippet", JSONObject().put("resourceId",
+            JSONObject().put("kind", "youtube#channel").put("channelId", channelId))).toString())
+    }
+
+    private fun isoSeconds(d: String?): Long {
+        val m = Regex("""PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?""").find(d ?: return -1) ?: return -1
+        return (m.groupValues[1].toLongOrNull() ?: 0) * 3600 + (m.groupValues[2].toLongOrNull() ?: 0) * 60 + (m.groupValues[3].toLongOrNull() ?: 0)
+    }
+}

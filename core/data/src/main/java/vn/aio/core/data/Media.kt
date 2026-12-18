@@ -47,7 +47,7 @@ object Media {
     /** Editorial order per section (Netflix-style Home). Unknown row ids keep their order after these. */
     internal val order: Map<Section, List<String>> = mapOf(
         Section.HOME to listOf(
-            LOCAL_CONTINUE, LOCAL_HISTORY, "cinemeta:movie:popular", "cinemeta:series:popular", "youtube:for-you",
+            LOCAL_CONTINUE, "cinemeta:movie:popular", "cinemeta:series:popular", "youtube:for-you",
             "cinemeta:movie:new", "cinemeta:movie:action", "cinemeta:series:anime", "cinemeta:movie:top-rated",
             "youtube:subscriptions", "ytmusic:trending", LOCAL_MY_LIST,
         ),
@@ -85,7 +85,6 @@ object Media {
     private fun localRows(section: Section): List<Row> = when (section) {
         Section.HOME -> listOfNotNull(
             Row("Tiếp tục xem", Library.continueWatching().map { it.first }.filter { it.isTitle }, id = LOCAL_CONTINUE, source = "local"),
-            Row("Lịch sử xem", Library.recentTitles().filter { t -> Library.continueWatching().none { it.first.key == t.key } }, id = LOCAL_HISTORY, source = "local"),
             Row("Danh sách của tôi", Library.watchlist.value.filter { it.isTitle }, id = LOCAL_MY_LIST, source = "local"),
         )
         Section.MOVIES -> listOf(Row("Danh sách của tôi", Library.watchlist.value.filter { it.kind == Kind.MOVIE }, id = LOCAL_MY_LIST, source = "local"))
@@ -140,6 +139,28 @@ object Media {
         providers.value.filter { Capability.PLAYBACK in it.capabilities }
             .map { p -> async { runCatching { withTimeout(providerTimeoutMs) { p.streams(item) } }.getOrDefault(emptyList()) } }
             .awaitAll().flatten().sortedBy { it.unsupported != null }
+    }
+
+    /**
+     * Fills in what a title from a watch history lacks (description, backdrop, logo, genres,
+     * rating, trailer) from its metadata provider; keeps its own url and title (episode). The
+     * richer copy is saved back to the library, so it is fetched only once.
+     */
+    private val enriched = java.util.concurrent.ConcurrentHashMap<String, Item>()
+    suspend fun enrich(item: Item): Item {
+        if (!item.isTitle || (item.description != null && item.backdrop != null)) return item
+        enriched[item.key]?.let { return it }
+        val d = runCatching { details(item) }.getOrNull() ?: return item
+        val ep = Regex(""":(\d+):(\d+)$""").find(item.url)?.let { m -> d.episodes.firstOrNull { it.season == m.groupValues[1].toInt() && it.episode == m.groupValues[2].toInt() } }
+        val full = item.copy(
+            thumb = item.thumb ?: d.item.thumb, backdrop = item.backdrop ?: d.item.backdrop, logo = item.logo ?: d.item.logo,
+            description = item.description ?: ep?.overview ?: d.item.description, year = item.year ?: d.item.year,
+            rating = item.rating ?: d.item.rating, genres = item.genres ?: d.item.genres, runtime = item.runtime ?: d.item.runtime,
+            trailerYt = item.trailerYt ?: d.item.trailerYt ?: d.trailers.firstOrNull(),
+        )
+        enriched[item.key] = full
+        Library.refresh(full)
+        return full
     }
 
     /** External subtitles from every provider that offers them, de-duplicated by URL. */

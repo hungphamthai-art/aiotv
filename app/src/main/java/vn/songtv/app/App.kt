@@ -40,6 +40,7 @@ class App : Application(), SingletonImageLoader.Factory {
         lateinit var jellyfin: vn.aio.provider.jellyfin.JellyfinProvider; private set
         lateinit var subsonic: vn.aio.provider.subsonic.SubsonicProvider; private set
         lateinit var local: vn.songtv.app.provider.local.LocalProvider; private set
+        lateinit var youtubeAccount: vn.aio.provider.youtube.YouTubeAccount; private set
     }
 
     override fun onCreate() {
@@ -62,11 +63,15 @@ class App : Application(), SingletonImageLoader.Factory {
         jellyfin = vn.aio.provider.jellyfin.JellyfinProvider(Net.client, accounts, Prefs.deviceId)
         subsonic = vn.aio.provider.subsonic.SubsonicProvider(Net.client, accounts)
         local = vn.songtv.app.provider.local.LocalProvider(this)
+        youtubeAccount = vn.aio.provider.youtube.YouTubeAccount(Net.client, accounts) {
+            if (BuildConfig.GOOGLE_CLIENT_ID.isNotBlank()) BuildConfig.GOOGLE_CLIENT_ID to BuildConfig.GOOGLE_CLIENT_SECRET
+            else Prefs.googleClientId.takeIf { it.isNotBlank() }?.let { it to Prefs.googleClientSecret }
+        }
         // P2: every content source is registered here; the UI reaches them only through Media.
         // Music provider first, so songs/albums/artists are served by YouTube Music.
         Media.register(
             vn.aio.provider.youtube.YouTubeMusicProvider(),
-            vn.aio.provider.youtube.YouTubeProvider(),
+            vn.aio.provider.youtube.YouTubeProvider(youtubeAccount),
             vn.aio.provider.cinemeta.CinemetaProvider(vn.songtv.app.net.Net.client),
             vn.songtv.app.provider.lyrics.LrcLibProvider(),
             vn.songtv.app.provider.iptv.IptvProvider(vn.songtv.app.net.Net.client) { Prefs.iptvUrl },

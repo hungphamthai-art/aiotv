@@ -46,7 +46,7 @@ private val musicTopics2 = listOf(
     "Acoustic" to "acoustic cover", "Nhạc không lời" to "nhạc không lời piano thư giãn",
 )
 
-class YouTubeProvider : MediaProvider {
+class YouTubeProvider(private val account: YouTubeAccount? = null) : MediaProvider {
     override val id = "youtube"
     override val name = "YouTube"
     override val capabilities = setOf(
@@ -58,7 +58,21 @@ class YouTubeProvider : MediaProvider {
 
     override suspend fun rows(section: Section, page: Int): List<Row> = if (page > 0) more(section, page) else when (section) {
         // YouTube area home: subscriptions, "because you watched", watch again, trending kiosks.
-        Section.YOUTUBE -> yt { YouTubeApi.videoHome(includeLive = false) }.map { it.copy(source = id, id = if (it.id == it.title) "youtube:${it.title}" else it.id) }
+        Section.YOUTUBE -> coroutineScope {
+            // Signed in with Google: the account's subscriptions join the local follow list (feed rows),
+            // and its liked videos / playlists become rows.
+            val acc = account?.takeIf { it.signedIn }
+            val liked = async { acc?.let { a -> runCatching { a.likedVideos() }.getOrNull() } }
+            val lists = async { acc?.let { a -> runCatching { a.playlists() }.getOrNull() } }
+            if (acc != null && System.currentTimeMillis() - lastSubsImport > 3600_000) {
+                runCatching { Library.importChannels(acc.subscriptions()) }; lastSubsImport = System.currentTimeMillis()
+            }
+            val home = yt { YouTubeApi.videoHome(includeLive = false) }.map { it.copy(source = id, id = if (it.id == it.title) "youtube:${it.title}" else it.id) }
+            home + listOfNotNull(
+                liked.await()?.let { Row("Video đã thích trên YouTube", it, id = "youtube:account:liked", source = id) },
+                lists.await()?.let { Row("Playlist của bạn", it, id = "youtube:account:playlists", source = id) },
+            )
+        }
         // Live TV area: YouTube live streams (IPTV rows come from the IPTV provider).
         Section.LIVE_TV -> listOf(Row("YouTube đang phát trực tiếp", yt { YouTubeApi.kiosk("live") }, id = "youtube:live", source = id))
         Section.SUBSCRIPTIONS -> listOf(Row("Kênh đăng ký", yt { YouTubeApi.subscriptionFeed(90) }, id = "youtube:subscriptions", source = id))
@@ -81,6 +95,8 @@ class YouTubeProvider : MediaProvider {
         3 -> YouTubeApi.explore(videoTopics2, Q.VIDEOS, music = false)
         else -> emptyList()
     }
+
+    private var lastSubsImport = 0L
 
     override suspend fun searchPaged(query: String, scope: SearchScope): Paged? =
         if (scope == SearchScope.VIDEOS) yt { YouTubeApi.search(query) } else null

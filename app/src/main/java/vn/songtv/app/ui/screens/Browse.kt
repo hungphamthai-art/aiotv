@@ -193,6 +193,15 @@ private fun HeroBrowse(rows: List<DataRow>, progressRowTitle: String?) {
     val playFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(120); runCatching { playFocus.requestFocus() } }
     LaunchedEffect(Unit) { snapshotFlow { hero.atTop }.collect { Chrome.navHidden.value = !it } }
+    // Titles from a watch history (e.g. Stremio) often lack description/backdrop: fill them in.
+    LaunchedEffect(Unit) {
+        snapshotFlow { hero.item }.collectLatest { it ->
+            if (it != null && it.isTitle && (it.description == null || it.backdrop == null)) {
+                val full = Media.enrich(it)
+                if (hero.item?.key == full.key && full != it) hero.item = full
+            }
+        }
+    }
 
     // Hero slots have FIXED heights (see HeroInfo): description ends at 216 dp, buttons at 268 dp.
     val rowsTop by animateDpAsState(if (hero.atTop) 288.dp else 232.dp, tween(320), label = "rows")
@@ -233,7 +242,8 @@ private fun HeroBrowse(rows: List<DataRow>, progressRowTitle: String?) {
                     Modifier.fillMaxSize(),
                     state = listState,
                     contentPadding = PaddingValues(bottom = 420.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    // room for the focused card's zoom, so it never covers the next row's title
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
                     itemsIndexed(rows, key = { _, r -> r.id + "|" + r.title }) { idx, row ->
                         Box(Modifier.onFocusChanged { if (it.hasFocus) focusedRow = idx }) {

@@ -1,5 +1,6 @@
 package vn.songtv.app.ui.screens
 
+import kotlinx.coroutines.launch
 import vn.aio.core.designsystem.*
 import vn.aio.core.data.Media
 import vn.aio.core.provider.Section
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Comment
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -296,7 +298,15 @@ private fun VideoPanel(item: Item?, related: List<Item>, openDrawer: (String) ->
                 val authorUrl = item?.authorUrl
                 if (item != null && authorUrl != null) {
                     Pill(if (following) "Đã theo dõi" else "Theo dõi", {
-                        Library.toggleFollow(Item(authorUrl, item.author, kind = Kind.CHANNEL))
+                        val ch = Item(authorUrl, item.author, kind = Kind.CHANNEL)
+                        val wasFollowing = Library.isFollowing(authorUrl)
+                        Library.toggleFollow(ch)
+                        // Signed in with Google: following also subscribes on YouTube (unfollow stays local).
+                        val acc = vn.songtv.app.App.youtubeAccount
+                        val cid = Regex("/channel/(UC[\\w-]{20,})").find(authorUrl)?.groupValues?.get(1)
+                        if (!wasFollowing && acc.signedIn && cid != null) PlayerManager.scope.launch {
+                            runCatching { acc.subscribe(cid) }.onSuccess { Nav.toast.value = "Đã đăng ký kênh trên YouTube" }
+                        }
                     }, icon = Icons.Rounded.Subscriptions, selected = following)
                     Pill("Kênh", { close(); Nav.go(Screen.Channel(Item(authorUrl, item.author, kind = Kind.CHANNEL))) }, icon = Icons.Rounded.Person)
                 }
@@ -339,6 +349,7 @@ private fun PlayerOptionsRow(openDrawer: (String) -> Unit) {
         Pill("Âm thanh", { openDrawer("audio") }, icon = Icons.Rounded.Headphones)
         Pill("Hình ảnh", { openDrawer("video") }, icon = Icons.Rounded.AspectRatio)
         if (PlayerManager.currentStream() != null) Pill("Nguồn phát", { openDrawer("sources") }, icon = Icons.Rounded.SwapHoriz)
+        YouTubeLike()
         val cur = PlayerManager.current.value
         if (cur != null && PlayerManager.isYouTube(cur.url)) {
             Pill("Mô tả & chương", { openDrawer("about") }, icon = Icons.Rounded.Info)
@@ -524,4 +535,24 @@ private fun QueueList() {
             }
         }
     }
+}
+
+
+/** Like on YouTube itself (only when signed in with Google). */
+@Composable
+private fun YouTubeLike() {
+    val acc = vn.songtv.app.App.youtubeAccount
+    val st by acc.state.collectAsState()
+    val cur = PlayerManager.current.value
+    val vid = cur?.videoId
+    if (st !is vn.aio.core.provider.AuthState.SignedIn || vid == null || !PlayerManager.isYouTube(cur.url)) return
+    var rating by remember(vid) { mutableStateOf<String?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    LaunchedEffect(vid) { rating = runCatching { acc.rating(vid) }.getOrNull() }
+    Pill(if (rating == "like") "Đã thích trên YouTube" else "Thích trên YouTube", {
+        scope.launch {
+            val next = if (rating == "like") "none" else "like"
+            runCatching { acc.rate(vid, next) }.onSuccess { rating = next }.onFailure { Nav.toast.value = it.message }
+        }
+    }, icon = Icons.Rounded.ThumbUp, selected = rating == "like")
 }

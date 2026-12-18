@@ -133,7 +133,9 @@ fun LibraryScreen() {
         if (films) {
             wl.filter { it.isTitle }.takeIf { it.isNotEmpty() }?.let { add(DataRow("Danh sách của tôi", it)) }
             Library.continueWatching().map { it.first }.filter { it.isTitle }.takeIf { it.isNotEmpty() }?.let { add(DataRow("Tiếp tục xem", it)) }
-            Library.recentTitles().takeIf { it.isNotEmpty() }?.let { add(DataRow("Lịch sử xem phim", it)) }
+            // "Đã xem" = everything else you opened recently (not what is still in progress above).
+            val inProgress = Library.continueWatching().map { it.first.key }.toSet()
+            Library.recentTitles().filter { it.key !in inProgress }.takeIf { it.isNotEmpty() }?.let { add(DataRow("Đã xem", it)) }
             wl.filter { it.kind == Kind.MOVIE }.takeIf { it.isNotEmpty() && wl.any { x -> x.kind == Kind.SERIES } }?.let { add(DataRow("Phim lẻ đã lưu", it)) }
             wl.filter { it.kind == Kind.SERIES }.takeIf { it.isNotEmpty() && wl.any { x -> x.kind == Kind.MOVIE } }?.let { add(DataRow("Phim bộ đã lưu", it)) }
         } else {
@@ -292,6 +294,7 @@ private val LICENSES = listOf(
     "AndroidX: Compose, TV Material, Media3/ExoPlayer, Core, Activity, Lifecycle, WebKit, Metrics, ProfileInstaller" to "Apache-2.0",
     "OkHttp, LeakCanary (debug)" to "Apache-2.0",
     "Coil" to "Apache-2.0",
+    "ZXing (mã QR)" to "Apache-2.0",
     "Kotlin, kotlinx.coroutines" to "Apache-2.0",
     "RxJava, RxAndroid" to "Apache-2.0",
     "Inter, Inter Display (phông chữ)" to "SIL OFL-1.1",

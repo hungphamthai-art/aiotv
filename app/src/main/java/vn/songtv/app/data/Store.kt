@@ -97,6 +97,14 @@ object Prefs {
         get() = tick.intValue.let { sp.getBoolean("heroTrailer", true) }
         set(v) { sp.edit().putBoolean("heroTrailer", v).apply(); bump() }
 
+    /** Google OAuth client entered on the TV (when the build has none). Not a user password. */
+    var googleClientId: String
+        get() = tick.intValue.let { sp.getString("gClientId", "") ?: "" }
+        set(v) { sp.edit().putString("gClientId", v.trim()).apply(); bump() }
+    var googleClientSecret: String
+        get() = tick.intValue.let { sp.getString("gClientSecret", "") ?: "" }
+        set(v) { sp.edit().putString("gClientSecret", v.trim()).apply(); bump() }
+
     var lastUpdateCheck: Long
         get() = sp.getLong("lastUpdateCheck", 0)
         set(v) { sp.edit().putLong("lastUpdateCheck", v).apply() }

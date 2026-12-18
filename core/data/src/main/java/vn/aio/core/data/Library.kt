@@ -139,6 +139,12 @@ object Library {
         if (isFollowing(item.url)) channels.value.filter { it.url != item.url } else listOf(item) + channels.value
     }
 
+    /** Adds channels followed elsewhere (YouTube account) to the local list; nothing is removed. */
+    fun importChannels(list: List<Item>) {
+        if (list.isEmpty()) return
+        update(channels, "channels") { channels.value + list.filter { n -> channels.value.none { it.url == n.url } } }
+    }
+
     // ---- progress / continue watching ----
     fun saveProgress(key: String, pos: Long, dur: Long) {
         if (dur <= 0) return
@@ -175,6 +181,19 @@ object Library {
             val o = JSONObject(); progress.value.forEach { (k, v) -> o.put(k, JSONArray().put(v.pos).put(v.dur).put(v.at)) }
             store.writeAsync("progress.json", o.toString())
             store.writeAsync("history.json", itemsJson(history.value))
+        }
+    }
+
+    /** Replaces stored copies of [item] (same key) with a richer one: same url/title, more metadata. */
+    fun refresh(item: Item) {
+        ensureLoaded()
+        synchronized(lock) {
+            fun swap(flow: MutableStateFlow<List<Item>>, name: String) {
+                if (flow.value.none { it.key == item.key }) return
+                val l = flow.value.map { if (it.key == item.key) item else it }
+                flow.value = l; store.writeAsync("$name.json", itemsJson(l))
+            }
+            swap(history, "history"); swap(watchlist, "watchlist")
         }
     }
 

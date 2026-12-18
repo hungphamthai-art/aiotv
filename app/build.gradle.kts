@@ -10,12 +10,20 @@ android {
         version = release(37) { minorApiLevel = 2 }
     }
 
+    // Google OAuth client (type "TVs and Limited Input devices") for YouTube sign-in. Read from a
+    // private file on the build machine, never from the repository; empty = enter it on the TV.
+    val google = Properties().apply {
+        val f = file(System.getenv("AIO_GOOGLE") ?: "${System.getProperty("user.home")}/.aio-signing/google.properties")
+        if (f.exists()) f.inputStream().use { load(it) }
+    }
     defaultConfig {
+        buildConfigField("String", "GOOGLE_CLIENT_ID", "\"${google.getProperty("clientId", "")}\"")
+        buildConfigField("String", "GOOGLE_CLIENT_SECRET", "\"${google.getProperty("clientSecret", "")}\"")
         applicationId = "vn.songtv.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 12
-        versionName = "1.8.1"
+        versionCode = 13
+        versionName = "1.8.2"
     }
 
     // P1: the signing key lives OUTSIDE the source tree. Path and passwords come from a private
@@ -126,6 +134,7 @@ dependencies {
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     debugImplementation("com.squareup.leakcanary:leakcanary-android:2.14")
 
+    implementation("com.google.zxing:core:3.5.3") // QR code for "đăng nhập bằng điện thoại" (Apache-2.0)
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
     testImplementation("org.robolectric:robolectric:4.18.1") {
