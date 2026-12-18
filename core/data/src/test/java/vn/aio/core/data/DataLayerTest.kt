@@ -131,3 +131,17 @@ class DataLayerTest {
         assertTrue(runCatching { Media.owner(Item("jellyfin:1", "x")) }.exceptionOrNull() is AppError.Unsupported)
     }
 }
+
+class RatingsTest {
+    @org.junit.Test fun rateAndMarkWatchedPersist() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        Library.init(dir, background = false)
+        val m = vn.aio.core.model.Item("cinemeta:movie:tt0111161", "The Shawshank Redemption", kind = vn.aio.core.model.Kind.MOVIE)
+        Library.rate(m, 1); Library.markWatched(m, 8_000_000)
+        Library.flush()
+        org.junit.Assert.assertEquals(1, Library.ratings.value[m.key])
+        org.junit.Assert.assertTrue(Library.progress.value[m.key]!!.pos >= 8_000_000)
+        Library.rate(m, 0)
+        org.junit.Assert.assertNull(Library.ratings.value[m.key])
+    }
+}

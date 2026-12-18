@@ -231,7 +231,8 @@ object PlayerManager {
                 if (state == Player.STATE_BUFFERING) loading.value = true
             }
 
-            override fun onIsPlayingChanged(playing: Boolean) { isPlaying.value = playing }
+            override fun onIsPlayingChanged(playing: Boolean) { isPlaying.value = playing; if (playing) AudioLab.attach(exo.audioSessionId) }
+            override fun onAudioSessionIdChanged(audioSessionId: Int) { AudioLab.attach(audioSessionId) }
 
             override fun onPlayerError(e: PlaybackException) { handleError(e) }
         })
@@ -592,11 +593,29 @@ object PlayerManager {
         val cur = current.value
         val i = if (cur == null) -1 else episodes.indexOfFirst { it.key == cur.key }
         if (i >= 0 && i + 1 < episodes.size && Prefs.autoplay) {
-            playEpisode(episodes[i + 1])
+            startUpNext(episodes[i + 1])
             return
         }
         next()
     }
+
+    /** Next episode about to start (10 s countdown on screen); null when none. */
+    val upNext = MutableStateFlow<Item?>(null)
+    val upNextLeft = MutableStateFlow(0)
+    private var upNextJob: kotlinx.coroutines.Job? = null
+
+    private fun startUpNext(ep: Item) {
+        upNextJob?.cancel()
+        upNext.value = ep
+        upNextJob = scope.launch {
+            for (s in 10 downTo 1) { upNextLeft.value = s; kotlinx.coroutines.delay(1000) }
+            upNext.value = null; playEpisode(ep)
+        }
+    }
+    /** OK on the countdown: play now. */
+    fun playUpNextNow() { val ep = upNext.value ?: return; upNextJob?.cancel(); upNext.value = null; playEpisode(ep) }
+    /** Back on the countdown: stay here. */
+    fun cancelUpNext() { upNextJob?.cancel(); upNext.value = null }
 
     /** Episodes after the one playing (the player's "Tiếp theo" row for series). */
     fun upNextEpisodes(): List<Item> {

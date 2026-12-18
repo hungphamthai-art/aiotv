@@ -189,6 +189,11 @@ fun VideoScreen() {
     DisposableEffect(Unit) {
         KeyHub.handler = handler@{ e ->
             if (drawer != null || e.action != KeyEvent.ACTION_DOWN) return@handler false
+            // Next-episode countdown on screen: OK = watch now, Back = stay.
+            if (PlayerManager.upNext.value != null) when (e.keyCode) {
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { PlayerManager.playUpNextNow(); return@handler true }
+                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> { PlayerManager.cancelUpNext(); return@handler true }
+            }
             // Quick bar open: Down again expands it to the full panel (up next, all options).
             if (panel) return@handler if (!panelFull && e.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) { panelFull = true; true } else false
             when (e.keyCode) {
@@ -278,6 +283,28 @@ fun VideoScreen() {
         }
         AnimatedVisibility(panel && panelFull, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
             VideoPanel(item, PlayerManager.related(info), true, openDrawer = { d -> panel = false; drawer = d }) { panel = false }
+        }
+        // "Tập tiếp theo sau 10 giây": thumbnail, title, countdown ring.
+        val upNext by PlayerManager.upNext.collectAsState()
+        val left by PlayerManager.upNextLeft.collectAsState()
+        AnimatedVisibility(upNext != null, Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 60.dp), enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut()) {
+            val ep = upNext
+            Row(Modifier.clip(RoundedCornerShape(18.dp)).background(Color(0xE6101019)).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(160.dp, 90.dp).clip(RoundedCornerShape(10.dp)).background(C.Surface2)) {
+                    AsyncImage(ep?.backdrop ?: ep?.thumb, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                }
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.width(260.dp)) {
+                    Text("Tập tiếp theo sau $left giây", style = MaterialTheme.typography.labelLarge, color = C.Violet2)
+                    Text(ep?.title?.substringAfter(" · ") ?: "", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(6.dp))
+                    Text("OK xem ngay  •  Back ở lại", style = MaterialTheme.typography.labelMedium, color = C.Text3)
+                }
+                androidx.compose.foundation.Canvas(Modifier.size(40.dp)) {
+                    drawCircle(Color(0x33FFFFFF), style = androidx.compose.ui.graphics.drawscope.Stroke(4.dp.toPx()))
+                    drawArc(C.Violet, -90f, 360f * left / 10f, false, style = androidx.compose.ui.graphics.drawscope.Stroke(4.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                }
+            }
         }
         if (drawer == "subs") AvPanel(0) { drawer = null }
         if (drawer == "audio") AvPanel(1) { drawer = null }

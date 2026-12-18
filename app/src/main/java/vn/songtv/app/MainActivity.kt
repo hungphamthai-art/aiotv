@@ -274,6 +274,7 @@ private fun AreaContent() {
                         Screen.Library -> LibraryScreen()
                         Screen.Settings -> SettingsScreen()
                         Screen.Diagnostics -> vn.songtv.app.ui.screens.DiagnosticsScreen()
+                        Screen.MusicStats -> vn.songtv.app.ui.screens.MusicStatsScreen()
                         is Screen.Channel -> ChannelScreen(s.item)
                         is Screen.Playlist -> PlaylistScreen(s.item)
                         is Screen.Detail -> vn.songtv.app.ui.screens.DetailScreen(s.item)

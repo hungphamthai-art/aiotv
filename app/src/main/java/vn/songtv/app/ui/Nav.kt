@@ -49,6 +49,8 @@ sealed interface Screen {
     data object Accounts : Screen
     data object Video : Screen
     data object NowPlaying : Screen
+    /** Listening statistics (top songs / artists from the account history). */
+    data object MusicStats : Screen
     /** TikTok-style vertical feed of YouTube Shorts. */
     data object Shorts : Screen
 

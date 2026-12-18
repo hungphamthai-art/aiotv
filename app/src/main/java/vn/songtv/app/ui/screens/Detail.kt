@@ -30,6 +30,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -150,6 +152,19 @@ fun DetailScreen(item: Item) {
                             icon = if (inList) Icons.Rounded.Check else Icons.Rounded.Add,
                         )
                     }
+                    // Personal rating + watched state (they shape "Gợi ý cho bạn").
+                    val ratings by Library.ratings.collectAsState()
+                    val rating = ratings[it.key] ?: 0
+                    val prog by Library.progress.collectAsState()
+                    val watched = it.kind == Kind.MOVIE && prog[it.key]?.let { p -> p.dur > 0 && p.pos >= p.dur * 0.9 } == true
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Pill(if (rating > 0) "Đã thích" else "Thích", { Library.rate(it, if (rating > 0) 0 else 1) },
+                            icon = Icons.Rounded.ThumbUp, selected = rating > 0)
+                        Pill(if (rating < 0) "Đã chọn không thích" else "Không thích", { Library.rate(it, if (rating < 0) 0 else -1) },
+                            icon = Icons.Rounded.ThumbDown, selected = rating < 0)
+                        if (it.kind == Kind.MOVIE) Pill(if (watched) "Đã xem" else "Đánh dấu đã xem",
+                            { if (watched) Library.clearProgress(it) else Library.markWatched(it) }, icon = Icons.Rounded.Check, selected = watched)
+                    }
                     Text(
                         "Phát qua add-on Stremio hoặc máy chủ Jellyfin của bạn (Cài đặt → Tài khoản & nguồn). Thông tin phim từ Cinemeta.",
                         style = MaterialTheme.typography.bodySmall, color = C.Text3,
@@ -160,6 +175,18 @@ fun DetailScreen(item: Item) {
                 m == null && error != null -> item { Box(Modifier.height(200.dp)) { Message("Không tải được thông tin", error, "Thử lại" to { retry++ }) } }
                 m == null -> item { Loading(Modifier.fillMaxWidth().height(120.dp)) }
                 m.episodes.isNotEmpty() -> item { Episodes(m.item.takeIf { x -> x.kind == Kind.SERIES } ?: it, m.episodes) }
+            }
+            // Trailers & videos (YouTube ids from Cinemeta), then similar titles.
+            if (m != null && m.trailers.size > 1) item {
+                vn.songtv.app.ui.ItemRow(vn.aio.core.model.Row("Trailer & video", m.trailers.distinct().mapIndexed { i, id ->
+                    Item("https://www.youtube.com/watch?v=$id", if (i == 0) "Trailer chính thức" else "Trailer ${i + 1}", author = it.title,
+                        thumb = "https://i.ytimg.com/vi/$id/hqdefault.jpg", kind = Kind.VIDEO)
+                }), onOpen = { v, _, _ -> playTrailer(it.copy(trailerYt = v.videoId)) })
+            }
+            item {
+                var similar by remember(item.url) { mutableStateOf<List<Item>?>(null) }
+                LaunchedEffect(item.url) { similar = runCatching { Media.similar(item) }.getOrDefault(emptyList()) }
+                similar?.takeIf { s -> s.size >= 4 }?.let { s -> vn.songtv.app.ui.ItemRow(vn.aio.core.model.Row("Phim tương tự", s), onOpen = { x, _, _ -> Nav.open(x) }) }
             }
         }
     }
@@ -196,6 +223,14 @@ private fun Episodes(show: Item, eps: List<Episode>) {
                             Box(Modifier.fillMaxSize()) {
                                 Text("Tập ${e.episode}", style = MaterialTheme.typography.titleMedium, color = C.Text2, modifier = Modifier.align(Alignment.Center))
                                 e.thumb?.let { t -> AsyncImage(t, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                                // Watched / in progress, from the saved position of this episode.
+                                val p = Library.progress.collectAsState().value["${show.url}:${e.season}:${e.episode}"]
+                                val f = p?.let { x -> if (x.dur > 0) (x.pos.toFloat() / x.dur).coerceIn(0f, 1f) else 0f } ?: 0f
+                                if (f >= 0.9f) Text("✓ Đã xem", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = Color.White,
+                                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).background(Color(0xB3000000), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
+                                if (f in 0.02f..0.9f) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color(0x66FFFFFF))) {
+                                    Box(Modifier.fillMaxWidth(f).height(4.dp).background(C.Accent))
+                                }
                             }
                         }
                         Spacer(Modifier.height(8.dp))

@@ -64,6 +64,13 @@ object Prefs {
     var ytRecord: Boolean
         get() = tick.intValue.let { sp.getBoolean("ytRecord", true) }
         set(v) { sp.edit().putBoolean("ytRecord", v).apply(); bump() }
+    /** Audio Lab: equalizer preset index (-1 off) and bass boost 0..3. */
+    var eqPreset: Int
+        get() = tick.intValue.let { sp.getInt("eqPreset", -1) }
+        set(v) { sp.edit().putInt("eqPreset", v).apply(); bump() }
+    var bassLevel: Int
+        get() = tick.intValue.let { sp.getInt("bassLevel", 0) }
+        set(v) { sp.edit().putInt("bassLevel", v).apply(); bump() }
     // ---- Music experience ----
     /** "auto" = colours from the artwork, "nexora" = fixed brand violet, "locked" = a saved palette. */
     var musicTheme: String

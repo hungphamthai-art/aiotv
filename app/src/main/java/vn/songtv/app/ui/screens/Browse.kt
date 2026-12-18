@@ -166,6 +166,18 @@ private fun HeroBrowse(rows: List<DataRow>, progressRowTitle: String?) {
     val playFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(120); runCatching { playFocus.requestFocus() } }
     LaunchedEffect(Unit) { snapshotFlow { hero.atTop }.collect { Chrome.navHidden.value = !it } }
+    // Featured rotation: while the viewer rests on the hero, it moves to the next popular title
+    // (cinematic crossfade from the backdrop); never while a trailer would be playing.
+    val featured = remember(rows) {
+        (rows.firstOrNull { r -> r.id.contains("popular") } ?: rows.firstOrNull { r -> r.items.count { it.isTitle && it.backdrop != null } >= 5 })
+            ?.items?.filter { it.isTitle && it.backdrop != null }?.take(10).orEmpty()
+    }
+    LaunchedEffect(hero.atTop, hero.item?.key) {
+        if (!hero.atTop || featured.size < 2) return@LaunchedEffect
+        delay(if (Prefs.heroTrailer) 26_000 else 9_000)
+        val i = featured.indexOfFirst { it.key == hero.item?.key }
+        hero.item = featured[(i + 1) % featured.size]
+    }
     // Titles from a watch history (e.g. Stremio) often lack description/backdrop: fill them in.
     LaunchedEffect(Unit) {
         snapshotFlow { hero.item }.collectLatest { it ->
@@ -245,7 +257,8 @@ private fun HeroTrailer(hero: HeroState): Boolean {
     val ctx = LocalContext.current
     val item = hero.item
     var showing by remember { mutableStateOf(false) }
-    val enabled = Prefs.heroTrailer && vn.aio.core.designsystem.Motion.level != 3
+    // Never over music that is playing (the trailer is muted, but it would still take focus away).
+    val enabled = Prefs.heroTrailer && vn.aio.core.designsystem.Motion.level != 3 && !(PlayerManager.audioOnly.value && PlayerManager.isPlaying.value)
     val player = remember {
         androidx.media3.exoplayer.ExoPlayer.Builder(ctx).build().apply { volume = 0f; repeatMode = androidx.media3.common.Player.REPEAT_MODE_OFF }
     }

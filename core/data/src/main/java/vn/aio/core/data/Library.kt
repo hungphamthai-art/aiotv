@@ -44,6 +44,8 @@ object Library {
     val googleHistory = MutableStateFlow<List<Item>>(emptyList())
     /** Songs saved in the account's YouTube Music library (from the same Takeout export). */
     val googleMusicLibrary = MutableStateFlow<List<Item>>(emptyList())
+    /** Personal ratings of titles: +1 = Thích, -1 = Không thích (key → rating). Used by suggestions. */
+    val ratings = MutableStateFlow<Map<String, Int>>(emptyMap())
 
     /** Result of the last migration (shown in Diagnostics). */
     @Volatile var migration: Migrator.Result? = null; private set
@@ -87,6 +89,7 @@ object Library {
             channels.value = load("channels")
             googleHistory.value = load("google_history")
             googleMusicLibrary.value = load("google_music_library")
+            ratings.value = store.read("ratings.json") { t -> val o = JSONObject(t); o.keys().asSequence().associateWith { o.getInt(it) } } ?: emptyMap()
             searches.value = store.read("searches.json") { t ->
                 val a = JSONArray(t); List(a.length()) { a.getString(it) }
             } ?: emptyList()
@@ -125,6 +128,30 @@ object Library {
         update(history, "history") { (listOf(item) + history.value.filter { it.key != item.key }).take(400) }
 
     fun clearHistory() = update(history, "history") { emptyList() }
+
+    /** Sets (or with 0 clears) the personal rating of a title. */
+    fun rate(item: Item, value: Int) {
+        ensureLoaded()
+        synchronized(lock) {
+            val m = if (value == 0) ratings.value - item.key else ratings.value + (item.key to value)
+            ratings.value = m
+            store.writeAsync("ratings.json", JSONObject().also { o -> m.forEach { (k, v) -> o.put(k, v) } }.toString())
+        }
+    }
+
+    /** "Đánh dấu đã xem": full progress + history, like finishing it. */
+    fun markWatched(item: Item, durMs: Long = 3_600_000) {
+        saveProgress(item.key, durMs, durMs)
+        if (history.value.none { it.key == item.key }) addHistory(item)
+    }
+    fun clearProgress(item: Item) {
+        ensureLoaded()
+        synchronized(lock) {
+            val map = progress.value - item.key; progress.value = map
+            val o = JSONObject(); map.forEach { (k, v) -> o.put(k, JSONArray().put(v.pos).put(v.dur).put(v.at)) }
+            store.writeAsync("progress.json", o.toString())
+        }
+    }
 
     /** Deletes what was watched / played from YouTube inside this app (history and resume points). Films stay. */
     fun clearYouTubeHistory() {

@@ -186,9 +186,15 @@ object Media {
         val watched = Library.history.value.filter { it.isTitle }.distinctBy { titleKey(it) }.take(24)
         if (watched.isEmpty()) return@coroutineScope emptyList()
         val rich = watched.take(10).map { async { runCatching { enrich(it) }.getOrDefault(it) } }.awaitAll() + watched.drop(10)
-        val seen = Library.history.value.filter { it.isTitle }.map { titleKey(it) }.toSet()
+        val ratings = Library.ratings.value
+        val disliked = ratings.filterValues { it < 0 }.keys
+        val seen = Library.history.value.filter { it.isTitle }.map { titleKey(it) }.toSet() + disliked
         val score = HashMap<String, Double>()
-        rich.forEachIndexed { i, t -> genresOf(t).forEach { g -> score[g] = (score[g] ?: 0.0) + 1.0 / (1 + i * 0.15) } }
+        // Liked titles count double, disliked ones push their genres down.
+        rich.forEachIndexed { i, t ->
+            val w = when (ratings[t.key]) { 1 -> 2.0; -1 -> -1.0; else -> 1.0 }
+            genresOf(t).forEach { g -> score[g] = (score[g] ?: 0.0) + w / (1 + i * 0.15) }
+        }
         val kindOf = rich.groupingBy { it.kind }.eachCount()
         val mainKind = if ((kindOf[Kind.SERIES] ?: 0) > (kindOf[Kind.MOVIE] ?: 0)) Kind.SERIES else Kind.MOVIE
         val topGenres = score.entries.sortedByDescending { it.value }.map { it.key }.take(2)
@@ -216,6 +222,20 @@ object Media {
         because?.await()?.let { rows += it }
         rows += genreRows.awaitAll()
         rows.filter { it.items.size >= 5 }
+    }
+
+    /**
+     * "Phim tương tự": titles of the same kind sharing the most genres with [item] (Cinemeta top
+     * lists of its first two genres), best first; the title itself, watched and disliked ones left out.
+     */
+    suspend fun similar(item: Item): List<Item> = coroutineScope {
+        val g = genresOf(enrich(item))
+        if (g.isEmpty()) return@coroutineScope emptyList()
+        val kind = if (item.kind == Kind.SERIES) Kind.SERIES else Kind.MOVIE
+        val pools = g.take(2).map { x -> async { runCatching { catalogPage(vn.aio.core.model.CatalogQuery(kind, "top", x), 0) }.getOrDefault(emptyList()) } }.awaitAll()
+        val skip = (Library.history.value.filter { it.isTitle }.map { titleKey(it) } + Library.ratings.value.filterValues { it < 0 }.keys + titleKey(item)).toSet()
+        pools.flatten().distinctBy { titleKey(it) }.filter { titleKey(it) !in skip }
+            .sortedByDescending { c -> genresOf(c).count { it in g } }.take(24)
     }
 
     /** A title's identity without the episode part (series: "cinemeta:series:tt1:2:5" → the series). */

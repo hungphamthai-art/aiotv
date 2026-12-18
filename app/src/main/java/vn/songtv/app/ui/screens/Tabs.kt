@@ -226,6 +226,21 @@ fun SettingsScreen() {
                 Prefs.musicTheme = when (Prefs.musicTheme) { "auto" -> "nexora"; "nexora" -> { vn.songtv.app.player.MusicTheme.lockCurrent(); "locked" }; else -> "auto" }
             }
         }
+        item {
+            val lab = vn.songtv.app.player.AudioLab
+            val names = lab.presets
+            val cur = Prefs.eqPreset
+            Setting("Equalizer", if (!lab.supported) "TV không hỗ trợ" else if (cur < 0 || cur >= names.size) "Tắt" else names[cur],
+                "Bộ chỉnh âm của hệ thống, áp vào âm thanh thật của app (nhạc và video). Danh sách kiểu tuỳ TV; phát một bài trước để TV liệt kê.") {
+                if (names.isNotEmpty()) { Prefs.eqPreset = if (cur + 1 >= names.size) -1 else cur + 1; lab.apply() }
+            }
+        }
+        item {
+            Setting("Tăng bass", listOf("Tắt", "Nhẹ", "Vừa", "Mạnh")[Prefs.bassLevel.coerceIn(0, 3)], null) {
+                Prefs.bassLevel = (Prefs.bassLevel + 1) % 4; vn.songtv.app.player.AudioLab.apply()
+            }
+        }
+        item { Setting("Thống kê nghe nhạc", "Xem", "Bài, nghệ sĩ nghe nhiều nhất và số lượt nghe từ lịch sử tài khoản Google.") { Nav.go(Screen.MusicStats) } }
         item { Setting("Đĩa vinyl quay", onOff(Prefs.vinyl), "Đĩa than sau ảnh bìa, quay khi phát, chậm dần rồi dừng khi tạm dừng.") { Prefs.vinyl = !Prefs.vinyl } }
         item { Setting("Sóng nhạc (visualizer)", onOff(Prefs.visualizer), "Lấy từ âm thanh thật đang phát. Không hiện khi âm thanh Dolby/DTS được chuyển thẳng ra ampli.") { Prefs.visualizer = !Prefs.visualizer } }
         item { Setting("Nền chuyển động", onOff(Prefs.musicBgAnim), "Vùng sáng trôi chậm và hạt sáng, nhịp theo tiếng bass.") { Prefs.musicBgAnim = !Prefs.musicBgAnim } }
