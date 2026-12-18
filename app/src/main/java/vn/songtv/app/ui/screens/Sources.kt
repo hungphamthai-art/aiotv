@@ -188,7 +188,7 @@ private fun StreamRow(s: StreamOption, t: vn.aio.core.model.StreamTags, modifier
 @Composable
 fun AccountsScreen() {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 80.dp)) {
-        item { ScreenTitle("Tài khoản & nguồn nội dung", "Chỉ lưu trên TV này, mã hoá bằng Android Keystore. AIO TV không có máy chủ riêng.") }
+        item { ScreenTitle("Tài khoản & nguồn nội dung", "Chỉ lưu trên TV này, mã hoá bằng Android Keystore. NEXORA không có máy chủ riêng.") }
         item { YouTubeSection() }
         item { StremioSection() }
         item {
@@ -266,7 +266,7 @@ private fun StremioSection() {
     var url by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf<String?>(null) }
     ServerLogin("Stremio", "Đăng nhập để lấy add-on từ tài khoản Stremio của bạn. Mật khẩu chỉ dùng một lần, không lưu.", st.auth, needServer = false) { Cache.clear() }
-    Block("Add-on Stremio (${addons.size})", "Add-on là của bên thứ ba; AIO TV chỉ phát link trực tiếp mà add-on trả về. Bạn chịu trách nhiệm về add-on mình dùng.") {
+    Block("Add-on Stremio (${addons.size})", "Add-on là của bên thứ ba; NEXORA chỉ phát link trực tiếp mà add-on trả về. Bạn chịu trách nhiệm về add-on mình dùng.") {
         val signedIn = st.auth.state.collectAsState().value is AuthState.SignedIn
         if (signedIn) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -313,7 +313,7 @@ private fun StremioSection() {
 private fun LocalSection() {
     val ctx = LocalContext.current
     var granted by remember { mutableStateOf(App.local.granted()) }
-    Block("Video & nhạc trên TV / USB", if (granted) "Đã cho phép. Xem ở Danh sách / Thư viện → Thư viện cá nhân." else "Cho phép AIO TV đọc video và nhạc trên TV và ổ USB (chỉ đọc).") {
+    Block("Video & nhạc trên TV / USB", if (granted) "Đã cho phép. Xem ở Danh sách / Thư viện → Thư viện cá nhân." else "Cho phép NEXORA đọc video và nhạc trên TV và ổ USB (chỉ đọc).") {
         if (!granted) Pill("Cho phép truy cập", {
             (ctx as? Activity)?.requestPermissions(App.local.permissions(), 11)
         }, icon = Icons.Rounded.Folder)

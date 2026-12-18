@@ -67,7 +67,7 @@ object Updater {
     suspend fun install(activity: Activity, r: Release) {
         val pm = activity.packageManager
         if (Build.VERSION.SDK_INT >= 26 && !pm.canRequestPackageInstalls()) {
-            status.value = "Cho phép \"Cài ứng dụng không rõ nguồn\" cho AIO TV (chỉ một lần), rồi bấm Cập nhật lại."
+            status.value = "Cho phép \"Cài ứng dụng không rõ nguồn\" cho NEXORA (chỉ một lần), rồi bấm Cập nhật lại."
             activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
             return
         }
@@ -99,7 +99,7 @@ object Updater {
                 if (code <= BuildConfig.VERSION_CODE) error("Bản tải về không mới hơn bản đang dùng.")
                 val mine = certSha(pm.getPackageInfo(activity.packageName, flags()))
                 val theirs = certSha(archive)
-                if (mine.isEmpty() || theirs != mine) error("Chữ ký không khớp khoá của AIO TV — không cài.")
+                if (mine.isEmpty() || theirs != mine) error("Chữ ký không khớp khoá của NEXORA — không cài.")
                 true
             }.onFailure { status.value = "Cập nhật thất bại: ${it.message}"; file.delete() }.getOrDefault(false)
         }

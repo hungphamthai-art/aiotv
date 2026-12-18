@@ -12,23 +12,28 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Typography
 import androidx.tv.material3.darkColorScheme
 
-/** AIO TV design tokens (Premium Dark Cinematic). */
+/** NEXORA design tokens (Dark Fantasy × Cinematic). */
 object C {
-    val Bg = Color(0xFF08090C)
-    val Surface = Color(0xFF111318)
-    val Surface2 = Color(0xFF181B22)
-    val Line = Color(0x22FFFFFF)
-    val Text = Color(0xFFFFFFFF)
-    val Text2 = Color(0xFFB3B3BC)
-    val Text3 = Color(0xFF7A7A86)
+    val Bg = Color(0xFF08090D)
+    val Surface = Color(0xFF101019)
+    val Surface2 = Color(0xFF171725)
+    /** Borders (#292638). */
+    val Line = Color(0xFF292638)
+    val Text = Color(0xFFF5F3FA)
+    val Text2 = Color(0xFFA9A8B8)
+    val Text3 = Color(0xFF8A889B)
     val Red = Color(0xFFE5243B)
-    val Violet = Color(0xFF7C5CFF)
+    val Violet = Color(0xFF8055FF)
+    val Violet2 = Color(0xFFA78BFA)
+    val Silver = Color(0xFFC5CAD5)
+    val Ice = Color(0xFF9BD3FF)
     val Blue = Color(0xFF2E8BFF)
     /** Quiet label colour (was a bright cyan; spec: no neon). */
     val Cyan = Color(0xFFC9CCD6)
-    val Accent = Red
+    val Accent = Violet
     val Live = Color(0xFFE5243B)
-    val brand = Brush.horizontalGradient(listOf(Color(0xFFE5243B), Color(0xFFB0182B)))
+    /** Accent gradient: deep violet → arcane purple → icy blue. */
+    val brand = Brush.horizontalGradient(listOf(Color(0xFF5B34E0), Color(0xFF8055FF), Color(0xFF9BD3FF)))
 }
 
 val Inter = FontFamily(

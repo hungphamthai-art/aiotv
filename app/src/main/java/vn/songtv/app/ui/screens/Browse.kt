@@ -101,33 +101,6 @@ object Cache {
     fun invalidate() { clear(); generation.value++ }
 }
 
-@Composable
-fun SplashScreen() {
-    var start by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        start = true
-        // Warm the area used last time, so it opens instantly after the start screen.
-        val (key, sec) = when (vn.songtv.app.ui.Mode.of(vn.songtv.app.data.Prefs.lastMode)) {
-            vn.songtv.app.ui.Mode.CINEMA -> "home" to Section.HOME
-            vn.songtv.app.ui.Mode.YOUTUBE -> "youtube" to Section.YOUTUBE
-            vn.songtv.app.ui.Mode.LIVE -> "live" to Section.LIVE_TV
-        }
-        if (Cache.get(key) == null) runCatching { Cache.put(key, Media.section(sec)) }
-    }
-    val s by animateFloatAsState(if (start) 1f else 0.82f, spring(Spring.DampingRatioLowBouncy, Spring.StiffnessVeryLow), label = "s")
-    val a by animateFloatAsState(if (start) 1f else 0f, tween(600), label = "a")
-    Box(
-        Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color(0xFF2A0A10), C.Bg), radius = 1200f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(Modifier.graphicsLayer { scaleX = s; scaleY = s; alpha = a }, horizontalAlignment = Alignment.CenterHorizontally) {
-            AioWordmark(72)
-            Spacer(Modifier.height(10.dp))
-            Text("ONE APP. ALL ENTERTAINMENT.", style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 3.sp), color = C.Text2)
-        }
-    }
-}
-
 /** What the hero shows; read only by the hero, so focus changes never recompose the rows. */
 @Stable
 class HeroState {

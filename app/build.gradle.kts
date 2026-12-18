@@ -22,8 +22,8 @@ android {
         applicationId = "vn.songtv.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 17
-        versionName = "1.8.6"
+        versionCode = 18
+        versionName = "2.0.0"
     }
 
     // P1: the signing key lives OUTSIDE the source tree. Path and passwords come from a private
@@ -78,6 +78,7 @@ android {
         unitTests.all {
             it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
             it.systemProperty("robolectric.dependency.repo.id", "central")
+            System.getenv("AIO_SHOTS")?.let { d -> it.systemProperty("shots", d) }
         }
     }
 
@@ -141,4 +142,6 @@ dependencies {
         exclude(group = "org.robolectric", module = "nativeruntime-dist-compat")
     }
     testImplementation("androidx.test:core:1.7.0")
+    // Native graphics for the opt-in design screenshots (AIO_SHOTS=dir); not needed for normal tests.
+    System.getenv("AIO_SHOTS_RUNTIME")?.let { testImplementation(files(it)) } // org.robolectric:nativeruntime-dist-compat:1.0.20 jar
 }

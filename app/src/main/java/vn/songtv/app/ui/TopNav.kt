@@ -78,12 +78,12 @@ fun TopNav(overHero: Boolean, modifier: Modifier = Modifier) {
         modifier.fillMaxWidth().height(76.dp)
             .graphicsLayer { this.alpha = alpha }
             .background(
-                if (overHero) Brush.verticalGradient(listOf(Color(0xE608090C), Color(0x0008090C)))
+                if (overHero) Brush.verticalGradient(listOf(Color(0xE608090D), Color(0x0008090D)))
                 else Brush.verticalGradient(listOf(C.Bg, C.Bg))
             )
     ) {
         Row(
-            Modifier.fillMaxSize().padding(start = 40.dp, end = 40.dp, top = 12.dp)
+            Modifier.fillMaxSize().padding(start = 32.dp, end = 32.dp, top = 12.dp)
                 .onFocusChanged { Chrome.navFocused.value = it.hasFocus },
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -96,8 +96,8 @@ fun TopNav(overHero: Boolean, modifier: Modifier = Modifier) {
                     contentColor = Color.White, focusedContentColor = Color.White,
                 ),
                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
-            ) { Box(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) { AioWordmark(20) } }
-            Spacer(Modifier.width(20.dp))
+            ) { Box(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) { NexoraLogo(14) } }
+            Spacer(Modifier.width(14.dp))
             Row(
                 Modifier.focusRestorer(selected),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -127,20 +127,21 @@ private fun NavText(label: String, selected: Boolean, onClick: () -> Unit, modif
         colors = ClickableSurfaceDefaults.colors(
             containerColor = Color.Transparent,
             contentColor = if (selected) Color.White else C.Text2,
-            focusedContainerColor = Color.White, focusedContentColor = Color.Black,
+            // NEXORA focus: a quiet violet light, not a white slab.
+            focusedContainerColor = Color(0x598055FF), focusedContentColor = Color.White,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
     ) {
         // Text and the selected underline are stacked (the bar sits below the letters, never across them).
-        Column(Modifier.padding(horizontal = 14.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Column(Modifier.padding(horizontal = 12.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Text(
                 label,
                 style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, fontSize = 15.sp, lineHeight = 18.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, fontSize = 14.sp, lineHeight = 18.sp,
                 ),
             )
             Spacer(Modifier.height(3.dp))
-            Box(Modifier.size(18.dp, 2.dp).background(if (selected) C.Red else Color.Transparent, RoundedCornerShape(1.dp)))
+            Box(Modifier.size(18.dp, 2.dp).background(if (selected) C.Accent else Color.Transparent, RoundedCornerShape(1.dp)))
         }
     }
 }

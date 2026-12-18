@@ -38,6 +38,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.SpanStyle
@@ -55,57 +60,142 @@ import androidx.tv.material3.Text
 import kotlin.math.cos
 import kotlin.math.sin
 
-private val LogoRed1 = Color(0xFFFF4554)
-private val LogoRed2 = Color(0xFFC70D29)
+/** Cinzel SemiBold (SIL OFL 1.1), the NEXORA wordmark face. */
+val Cinzel = FontFamily(Font(R.font.cinzel_semibold, FontWeight.SemiBold))
+
+object Nx {
+    val Silver1 = Color(0xFFF4F6FA); val Silver = Color(0xFFAEB4C2); val Silver3 = Color(0xFF5A6070)
+    val Silver4 = Color(0xFFD5D9E2); val Silver5 = Color(0xFF7D8394)
+    val Violet = Color(0xFF8055FF); val Ice = Color(0xFFCFE8FF)
+    val Core1 = Color(0xFF3A2470); val Core2 = Color(0xFF171126); val Obsidian = Color(0xFF08090D)
+    val metal = listOf(0f to Silver1, 0.38f to Silver, 0.55f to Silver3, 0.78f to Silver4, 1f to Silver5)
+}
+
+private fun poly(s: Float, o: Offset, vararg p: Float) = Path().apply {
+    moveTo(o.x + p[0] * s, o.y + p[1] * s)
+    var i = 2; while (i < p.size) { lineTo(o.x + p[i] * s, o.y + p[i + 1] * s); i += 2 }
+    close()
+}
 
 /**
- * The AIO TV emblem: an open ring ("all in one"), a red accent dot in the gap and a rounded red
- * play triangle. Drawn as vectors, so it is sharp at 1080p and 4K.
+ * The NEXORA emblem (200-unit grid): a metal N with 180° symmetry inside a crystal rhombus (the
+ * gateway), ringed by a celestial circle with engraved ticks, an ice spark on the top tip.
+ * Parameters drive the intro: [reveal] fades the metal in, [sheen] (0..1, <0 off) sweeps a light
+ * band across the N, [ring] (0..1) draws the outer ring, [energy] spins an arc of violet energy.
+ */
+fun DrawScope.nexoraEmblem(
+    glow: Float = 1f, reveal: Float = 1f, sheen: Float = -1f, ring: Float = 1f, energy: Float = -1f,
+    spark: Float = 1f, detail: Boolean = true, mono: Color? = null,
+) {
+    val s = size.minDimension / 200f
+    val o = Offset((size.width - 200 * s) / 2, (size.height - 200 * s) / 2)
+    fun pt(x: Float, y: Float) = Offset(o.x + x * s, o.y + y * s)
+    val c = pt(100f, 100f)
+    val metal = Brush.verticalGradient(*Nx.metal.toTypedArray(), startY = o.y, endY = o.y + 200 * s)
+    val dark = Brush.linearGradient(listOf(Color(0xFFC9CED8), Color(0xFF6C7282), Color(0xFF3B4050)), pt(68f, 64f), pt(132f, 136f))
+    val L = poly(s, o, 68f, 78f, 82f, 64f, 82f, 140f, 68f, 140f)
+    val R = poly(s, o, 132f, 122f, 118f, 136f, 118f, 60f, 132f, 60f)
+    val D = poly(s, o, 68f, 78f, 82f, 64f, 132f, 122f, 118f, 136f)
+    val gem = poly(s, o, 100f, 8f, 166f, 100f, 100f, 192f, 34f, 100f)
+    if (mono != null) {
+        drawCircle(mono, 84 * s, c, style = Stroke(3 * s))
+        drawPath(gem, mono, style = Stroke(4 * s))
+        drawPath(L, mono); drawPath(D, mono); drawPath(R, mono)
+        return
+    }
+    if (glow > 0f) drawCircle(Brush.radialGradient(listOf(Nx.Violet.copy(alpha = 0.42f * glow), Color.Transparent), c, 96 * s), 96 * s, c)
+    if (ring > 0f) {
+        drawArc(metal, -90f, 360f * ring, false, pt(16f, 16f), Size(168 * s, 168 * s), style = Stroke(1.6f * s), alpha = ring.coerceAtMost(1f))
+        if (detail) {
+            drawCircle(Nx.Silver.copy(alpha = 0.35f * ring), 76 * s, c, style = Stroke(0.9f * s, pathEffect = PathEffect.dashPathEffect(floatArrayOf(1 * s, 5 * s))))
+            for (a in listOf(45.0, 135.0, 225.0, 315.0)) {
+                val r = Math.toRadians(a); val cs = cos(r).toFloat(); val sn = sin(r).toFloat()
+                drawLine(metal, pt(100 + 78 * cs, 100 + 78 * sn), pt(100 + 90 * cs, 100 + 90 * sn), 1.6f * s, StrokeCap.Round, alpha = ring)
+            }
+            for (x in listOf(16f, 184f)) drawPath(poly(s, o, x - 4.5f, 100f, x, 95.5f, x + 4.5f, 100f, x, 104.5f), metal, alpha = ring)
+        }
+    }
+    if (energy >= 0f) {
+        val sweep = 70f
+        drawArc(Brush.sweepGradient(listOf(Color.Transparent, Nx.Violet, Nx.Ice, Color.Transparent), c), energy * 360f - 90f, sweep, false,
+            pt(10f, 10f), Size(180 * s, 180 * s), style = Stroke(3.2f * s, cap = StrokeCap.Round))
+    }
+    drawPath(gem, Brush.radialGradient(listOf(Nx.Core1, Nx.Core2, Nx.Obsidian), c, 92 * s), alpha = reveal.coerceIn(0f, 1f).let { 0.35f + 0.65f * it })
+    drawPath(gem, metal, alpha = reveal, style = Stroke(2.4f * s))
+    if (detail) drawPath(poly(s, o, 100f, 24f, 154f, 100f, 100f, 176f, 46f, 100f), Nx.Silver.copy(alpha = 0.28f * reveal), style = Stroke(0.9f * s))
+    drawPath(D, dark, alpha = reveal); drawPath(L, metal, alpha = reveal); drawPath(R, metal, alpha = reveal)
+    drawLine(Nx.Violet.copy(alpha = 0.9f * reveal), pt(82f, 64f), pt(132f, 122f), 1.2f * s)
+    if (sheen in 0f..1f) {
+        val x = -60f + 320f * sheen
+        val band = Brush.linearGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.75f), Color.Transparent), pt(x - 30, 40f), pt(x + 30, 160f))
+        drawPath(L, band); drawPath(D, band); drawPath(R, band)
+    }
+    if (spark > 0f) {
+        val star = poly(s, o, 100f, 0f, 102.2f, 5.8f, 108f, 8f, 102.2f, 10.2f, 100f, 16f, 97.8f, 10.2f, 92f, 8f, 97.8f, 5.8f)
+        drawCircle(Brush.radialGradient(listOf(Nx.Ice.copy(alpha = 0.55f * spark), Color.Transparent), pt(100f, 8f), 14 * s), 14 * s, pt(100f, 8f))
+        drawPath(star, Nx.Ice, alpha = spark)
+    }
+}
+
+@Composable
+fun NexoraEmblem(size: Dp, modifier: Modifier = Modifier, glow: Float = 1f, detail: Boolean = size >= 40.dp, mono: Color? = null) {
+    Canvas(modifier.size(size)) { nexoraEmblem(glow = glow, detail = detail, mono = mono) }
+}
+
+/** The custom X of the wordmark: a silver blade crossing a violet energy stroke at a small diamond. */
+fun DrawScope.nexoraX(mono: Color? = null) {
+    val s = size.height / 100f; val o = Offset.Zero
+    val a = poly(s, o, 94f, 0f, 100f, 0f, 6f, 100f, 0f, 100f)
+    val b = poly(s, o, 0f, 0f, 13f, 0f, 100f, 100f, 87f, 100f)
+    val d = poly(s, o, 50f, 38f, 62f, 50f, 50f, 62f, 38f, 50f)
+    if (mono != null) { drawPath(a, mono); drawPath(b, mono); drawPath(d, mono); return }
+    drawPath(a, Brush.linearGradient(listOf(Color(0xFFB9A3FF), Color(0xFF5B34E0)), Offset(100 * s, 0f), Offset(0f, 100 * s)))
+    drawPath(b, Brush.verticalGradient(*Nx.metal.toTypedArray(), startY = 0f, endY = 100 * s))
+    drawPath(d, Nx.Silver1); drawPath(d, Nx.Obsidian, style = Stroke(3 * s))
+}
+
+/**
+ * NEXORA wordmark: Cinzel capitals, wide tracking, metallic fill, custom X. [shine] (0..1, <0 off)
+ * sweeps a light band across the letters (intro).
  */
 @Composable
-fun AioEmblem(size: Dp) {
-    Canvas(Modifier.size(size)) {
-        val r = this.size.minDimension / 2f
-        val c = Offset(this.size.width / 2f, this.size.height / 2f)
-        val lw = r * 0.16f
-        val rr = r - lw / 2
-        drawArc(
-            brush = Brush.linearGradient(listOf(Color.White, Color(0xFFC7CCD8)), c - Offset(r, r), c + Offset(r, r)),
-            startAngle = -20f, sweepAngle = 305f, useCenter = false,
-            topLeft = c - Offset(rr, rr), size = Size(rr * 2, rr * 2),
-            style = Stroke(width = lw, cap = StrokeCap.Round),
-        )
-        val a = Math.toRadians((-20 + 305 + 27).toDouble())
-        drawCircle(LogoRed1, lw * 0.62f, Offset(c.x + rr * cos(a).toFloat(), c.y + rr * sin(a).toFloat()))
-        val t = r * 0.5f; val px = c.x + t * 0.12f
-        val p = listOf(Offset(px - t * 0.55f, c.y - t * 0.78f), Offset(px + t * 0.85f, c.y), Offset(px - t * 0.55f, c.y + t * 0.78f))
-        val rad = t * 0.26f
-        fun towards(a: Offset, b: Offset, d: Float): Offset { val v = b - a; return a + v * (d / v.getDistance()) }
-        val path = Path()
-        for (i in p.indices) {
-            val p0 = p[(i + 2) % 3]; val p1 = p[i]; val p2 = p[(i + 1) % 3]
-            val s = towards(p1, p0, rad); val e = towards(p1, p2, rad)
-            if (i == 0) path.moveTo(s.x, s.y) else path.lineTo(s.x, s.y)
-            path.quadraticTo(p1.x, p1.y, e.x, e.y)
-        }
-        path.close()
-        drawPath(path, Brush.linearGradient(listOf(LogoRed1, LogoRed2), p[0], p[2] + Offset(t * 1.4f, 0f)))
+fun NexoraWordmark(size: Int, modifier: Modifier = Modifier, mono: Color? = null, shine: () -> Float = { -1f }) {
+    val style = MaterialTheme.typography.headlineLarge.copy(
+        fontFamily = Cinzel, fontWeight = FontWeight.SemiBold, fontSize = size.sp, letterSpacing = (size * 0.2f).sp,
+        lineHeight = (size * 1.15f).sp,
+    ).let { if (mono != null) it.copy(color = mono) else it.copy(brush = Brush.verticalGradient(listOf(Nx.Silver1, Nx.Silver, Color(0xFF646A7A), Nx.Silver4, Color(0xFF9097A6)))) }
+    val cap = (size * 0.70f).dp
+    Row(
+        modifier.graphicsLayer(compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen).drawWithContent {
+            drawContent()
+            val t = shine()
+            if (t in 0f..1f) {
+                val x = -0.3f * this.size.width + 1.6f * this.size.width * t
+                drawRect(
+                    Brush.linearGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.85f), Color.Transparent), Offset(x - this.size.height, 0f), Offset(x + this.size.height, this.size.height)),
+                    blendMode = androidx.compose.ui.graphics.BlendMode.SrcAtop,
+                )
+            }
+        },
+    ) {
+        Text("NE", Modifier.alignByBaseline(), style = style, maxLines = 1, softWrap = false)
+        Canvas(Modifier.alignBy { it.measuredHeight }.size(cap * 0.98f, cap)) { nexoraX(mono) }
+        Spacer(Modifier.width((size * 0.2f).dp))
+        Text("ORA", Modifier.alignByBaseline(), style = style, maxLines = 1, softWrap = false)
+        Spacer(Modifier.width(0.dp))
     }
 }
 
-/** Emblem + "AIO TV" wordmark (white AIO, grey TV), as on the launcher banner. */
+/** Emblem + wordmark, horizontal (top bar, gateway). */
 @Composable
-fun AioWordmark(size: Int = 24) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        AioEmblem((size * 1.35f).dp)
-        Spacer(Modifier.width((size * 0.4f).dp))
-        Text(
-            buildAnnotatedString {
-                withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Black)) { append("AIO") }
-                withStyle(SpanStyle(color = Color(0xFF9EA3B3), fontWeight = FontWeight.Medium, letterSpacing = (size * 0.04f).sp)) { append(" TV") }
-            },
-            style = MaterialTheme.typography.headlineLarge.copy(fontFamily = InterDisplay, fontSize = size.sp, letterSpacing = (-0.4).sp),
-        )
+fun NexoraLogo(size: Int = 24, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        NexoraEmblem((size * 1.7f).dp, glow = 0.8f)
+        Spacer(Modifier.width((size * 0.45f).dp))
+        NexoraWordmark(size)
     }
 }
 
+/** Old name kept so existing call sites show the new brand. */
+@Composable
+fun AioWordmark(size: Int = 24) = NexoraLogo(size)

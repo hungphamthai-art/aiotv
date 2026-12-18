@@ -77,7 +77,7 @@ fun IptvSetupScreen() {
         Column(Modifier.padding(horizontal = 48.dp).widthIn(max = 760.dp)) {
             Text(
                 "Dán địa chỉ danh sách kênh định dạng M3U/M3U8 (do nhà cung cấp IPTV của bạn cấp). " +
-                    "AIO TV không kèm sẵn kênh nào; bạn chịu trách nhiệm về danh sách mình thêm. Danh sách chỉ lưu trên TV này.",
+                    "NEXORA không kèm sẵn kênh nào; bạn chịu trách nhiệm về danh sách mình thêm. Danh sách chỉ lưu trên TV này.",
                 style = MaterialTheme.typography.bodyLarge, color = C.Text2,
             )
             Spacer(Modifier.height(20.dp))

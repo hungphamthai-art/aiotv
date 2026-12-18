@@ -68,7 +68,7 @@ fun TvTextField(
             BasicTextField(
                 value = value, onValueChange = onChange, singleLine = true,
                 textStyle = MaterialTheme.typography.titleMedium.copy(color = if (light) Color.Black else C.Text),
-                cursorBrush = SolidColor(C.Red),
+                cursorBrush = SolidColor(C.Accent),
                 visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
                 keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else keyboard, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { kb?.hide(); editing = false; runCatching { shell.requestFocus() }; onDone() }),

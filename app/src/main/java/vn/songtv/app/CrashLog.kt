@@ -37,7 +37,7 @@ object CrashLog {
         return txt
     }
 
-    private fun header() = "AIO TV ${BuildConfig.VERSION_NAME} • ${Build.MANUFACTURER} ${Build.MODEL} • " +
+    private fun header() = "NEXORA ${BuildConfig.VERSION_NAME} • ${Build.MANUFACTURER} ${Build.MODEL} • " +
         "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n"
 
     private fun trace(e: Throwable) = StringWriter().also { e.printStackTrace(PrintWriter(it)) }.toString()

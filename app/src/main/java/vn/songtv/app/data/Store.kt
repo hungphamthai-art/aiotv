@@ -60,6 +60,14 @@ object Prefs {
     var lastMode: String
         get() = tick.intValue.let { sp.getString("lastMode", "cinema") ?: "cinema" }
         set(v) { sp.edit().putString("lastMode", v).apply(); bump() }
+    /** "Remember my choice": skip the Cinema / Play gateway and open the last area. */
+    var skipGateway: Boolean
+        get() = tick.intValue.let { sp.getBoolean("skipGateway", false) }
+        set(v) { sp.edit().putBoolean("skipGateway", v).apply(); bump() }
+    /** Cinematic intro on a cold start (it can always be skipped with any key). */
+    var intro: Boolean
+        get() = tick.intValue.let { sp.getBoolean("intro", true) }
+        set(v) { sp.edit().putBoolean("intro", v).apply(); bump() }
 
     /**
      * Performance mode: 0 = tự động (suggested from this TV's RAM/CPU), 1 = Đẹp nhất,

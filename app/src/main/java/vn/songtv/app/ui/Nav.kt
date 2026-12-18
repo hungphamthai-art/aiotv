@@ -8,11 +8,11 @@ import vn.aio.core.model.Item
 import vn.aio.core.model.Kind
 import vn.songtv.app.player.PlayerManager
 
-/** The three entertainment areas picked on the start screen; each has its own top-bar tabs. */
+/** Entertainment areas: NEXORA CINEMA (films, series, anime, live TV) and NEXORA PLAY (YouTube, music). LIVE is kept for old saved choices. */
 enum class Mode(val key: String, val home: Screen, val tabs: List<Pair<Screen, String>>) {
     CINEMA("cinema", Screen.Home, listOf(
         Screen.Home to "Trang chủ", Screen.Movies to "Phim lẻ", Screen.Series to "Phim bộ",
-        Screen.Anime to "Anime", Screen.Explore to "Khám phá", Screen.Library to "Danh sách",
+        Screen.Anime to "Anime", Screen.TV to "Truyền hình", Screen.Explore to "Khám phá", Screen.Library to "Danh sách",
     )),
     YOUTUBE("youtube", Screen.YouTube, listOf(
         Screen.YouTube to "Trang chủ", Screen.Music to "Âm nhạc", Screen.Subs to "Kênh đăng ký", Screen.Library to "Thư viện",
@@ -71,6 +71,13 @@ object Nav {
     }
 
     fun hub() = tab(Screen.Hub)
+
+    /** Cold start with "remember my choice": open the last area with the gateway underneath. */
+    fun enterOnStart() {
+        val m = Mode.of(vn.songtv.app.data.Prefs.lastMode).let { if (it == Mode.LIVE) Mode.CINEMA else it }
+        mode.value = m
+        stack.clear(); stack.add(Screen.Hub); stack.add(m.home)
+    }
     val menuFor = mutableStateOf<Item?>(null)
     val toast = mutableStateOf<String?>(null)
 

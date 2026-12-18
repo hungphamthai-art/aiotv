@@ -68,10 +68,16 @@ class MainActivity : ComponentActivity() {
         CrashLog.step("intent") { handleIntent(intent) }
         setContent {
             AppTheme {
-                var splash by remember { mutableStateOf(savedInstanceState == null) }
-                LaunchedEffect(Unit) { delay(1700); splash = false }
+                val cold = savedInstanceState == null
+                var splash by remember { mutableStateOf(cold && vn.songtv.app.data.Prefs.intro) }
+                // "Remember my choice": straight into the last area, the gateway stays one Back away.
+                remember { if (cold && vn.songtv.app.data.Prefs.skipGateway) vn.songtv.app.ui.Nav.enterOnStart(); 0 }
                 Box(Modifier.fillMaxSize().background(C.Bg)) {
-                    if (splash) SplashScreen() else AppContent(onExit = { finish() })
+                    androidx.compose.animation.AnimatedContent(
+                        targetState = splash,
+                        transitionSpec = { androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(380)) togetherWith androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200)) },
+                        label = "intro",
+                    ) { s -> if (s) SplashScreen(onDone = { splash = false }, previewAt = introPreviewAt) else AppContent(onExit = { finish() }) }
                 }
             }
         }
@@ -83,7 +89,7 @@ class MainActivity : ComponentActivity() {
     private fun showCrash(text: String) {
         val pad = (24 * resources.displayMetrics.density).toInt()
         val tv = android.widget.TextView(this).apply {
-            setText("Lần mở trước AIO TV bị lỗi. Chụp màn hình này gửi cho người hỗ trợ.\n\n$text")
+            setText("Lần mở trước NEXORA bị lỗi. Chụp màn hình này gửi cho người hỗ trợ.\n\n$text")
             setTextColor(android.graphics.Color.WHITE)
             textSize = 12f
             setPadding(pad, pad, pad, pad)
@@ -198,6 +204,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         var current: MainActivity? = null
+        /** Design screenshots: freeze the intro at this many ms (tests only). */
+        @JvmStatic var introPreviewAt: Float? = null
         /** Tests turn this off: the test sandbox can't bind the media service. */
         @JvmStatic var connectMediaSession = true
     }

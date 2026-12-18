@@ -117,7 +117,7 @@ private fun YtCard(item: Item, progress: Float, onClick: () -> Unit, onLong: () 
                 if (badge.isNotBlank()) Text(badge, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = Color.White,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).background(if (item.isLive) C.Red else Color(0xCC000000), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
                 if (progress > 0f) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color(0x66FFFFFF))) {
-                    Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(4.dp).background(C.Red))
+                    Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(4.dp).background(C.Accent))
                 }
             }
         }

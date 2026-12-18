@@ -179,6 +179,15 @@ fun SettingsScreen() {
     @Suppress("UNUSED_EXPRESSION") v
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 80.dp)) {
         item { ScreenTitle("Cài đặt") }
+        item { Section("Khởi động") }
+        item { Setting("Intro điện ảnh khi mở app", onOff(Prefs.intro), "Khoảng 2,7 giây, không có tiếng. Bấm nút bất kỳ để bỏ qua.") { Prefs.intro = !Prefs.intro } }
+        item { Setting("Màn hình chọn Cinema / Play", if (Prefs.skipGateway) "Bỏ qua" else "Luôn hiện", "Bỏ qua: lần sau mở thẳng khu vực mặc định. Bấm logo NEXORA trên thanh menu để quay lại màn hình chọn.") { Prefs.skipGateway = !Prefs.skipGateway } }
+        item {
+            val cinema = vn.songtv.app.ui.Mode.of(Prefs.lastMode) != vn.songtv.app.ui.Mode.YOUTUBE
+            Setting("Khu vực mặc định", if (cinema) "NEXORA CINEMA" else "NEXORA PLAY", "Khu vực được chọn sẵn khi mở app (cũng tự nhớ lần bạn chọn gần nhất).") {
+                Prefs.lastMode = if (cinema) vn.songtv.app.ui.Mode.YOUTUBE.key else vn.songtv.app.ui.Mode.CINEMA.key
+            }
+        }
         item { Section("Video") }
         item {
             val opts = listOf(480, 720, 1080, 1440, 2160)
@@ -202,7 +211,7 @@ fun SettingsScreen() {
             val scope = androidx.compose.runtime.rememberCoroutineScope()
             Setting("Cập nhật ứng dụng",
                 when { prog != null -> "Đang tải ${((prog ?: 0f) * 100).toInt()}%"; avail != null -> "Có bản ${avail!!.versionName}"; else -> "Bản ${BuildConfig.VERSION_NAME}" },
-                st ?: (avail?.notes?.ifBlank { null } ?: "Tải bản mới từ GitHub (hungphamthai-art/aiotv). Chỉ cài khi chữ ký trùng khoá của AIO TV.")) {
+                st ?: (avail?.notes?.ifBlank { null } ?: "Tải bản mới từ GitHub (hungphamthai-art/aiotv). Chỉ cài khi chữ ký trùng khoá của NEXORA.")) {
                 scope.launch {
                     val r = avail ?: vn.songtv.app.data.Updater.check(force = true)
                     if (r == null) { if (vn.songtv.app.data.Updater.status.value == null) Nav.toast.value = "Bạn đang dùng bản mới nhất" }
@@ -265,13 +274,13 @@ fun SettingsScreen() {
         item {
             Text(
                 LICENSES.joinToString("\n") { (n, l) -> "$n — $l" } +
-                    "\n\nAIO TV phát hành theo GPL-3.0 vì dùng NewPipe Extractor. Mã nguồn đi kèm bản phát hành.",
+                    "\n\nNEXORA phát hành theo GPL-3.0 vì dùng NewPipe Extractor. Mã nguồn đi kèm bản phát hành.",
                 style = MaterialTheme.typography.bodySmall, color = C.Text2,
                 modifier = Modifier.padding(horizontal = 48.dp).focusable(),
             )
         }
         item {
-            Text("AIO TV ${BuildConfig.VERSION_NAME} • Không quảng cáo • Không thu thập dữ liệu • Dùng NewPipe Extractor (GPL-3.0)",
+            Text("NEXORA ${BuildConfig.VERSION_NAME} • Không quảng cáo • Không thu thập dữ liệu • Dùng NewPipe Extractor (GPL-3.0)",
                 style = MaterialTheme.typography.bodySmall, color = C.Text3, modifier = Modifier.padding(48.dp))
         }
     }
@@ -295,6 +304,7 @@ private val LICENSES = listOf(
     "OkHttp, LeakCanary (debug)" to "Apache-2.0",
     "Coil" to "Apache-2.0",
     "ZXing (mã QR)" to "Apache-2.0",
+    "Cinzel (font chữ NEXORA)" to "SIL OFL 1.1",
     "Kotlin, kotlinx.coroutines" to "Apache-2.0",
     "RxJava, RxAndroid" to "Apache-2.0",
     "Inter, Inter Display (phông chữ)" to "SIL OFL-1.1",
