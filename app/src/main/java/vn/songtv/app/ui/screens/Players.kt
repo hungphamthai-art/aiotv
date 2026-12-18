@@ -131,8 +131,8 @@ fun VideoScreen() {
     val resize by PlayerManager.resizeMode.collectAsState()
     var controls by remember { mutableStateOf(false) }
     var panel by remember { mutableStateOf(false) }
-    /** Panel opened with Up: focus lands on the "Tiếp theo" thumbnails instead of the buttons. */
-    var panelNext by remember { mutableStateOf(false) }
+    /** false = the quick bar (one row of buttons, video stays visible); true = full panel with up next. */
+    var panelFull by remember { mutableStateOf(false) }
     /** "subs" = Phụ đề & âm thanh, "sources" = Nguồn phát, null = closed */
     var drawer by remember { mutableStateOf<String?>(null) }
     val subMsg by vn.songtv.app.player.Subs.message.collectAsState()
@@ -188,16 +188,19 @@ fun VideoScreen() {
     // Remote keys: YouTube-like shortcuts while the controls are hidden
     DisposableEffect(Unit) {
         KeyHub.handler = handler@{ e ->
-            if (panel || drawer != null || e.action != KeyEvent.ACTION_DOWN) return@handler false
+            if (drawer != null || e.action != KeyEvent.ACTION_DOWN) return@handler false
+            // Quick bar open: Down again expands it to the full panel (up next, all options).
+            if (panel) return@handler if (!panelFull && e.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) { panelFull = true; true } else false
             when (e.keyCode) {
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER ->
                     if (PlayerManager.activeSegment.value != null && !controls) { PlayerManager.skipActiveSegment(); true } else false
                 // Up = what's next (thumbnails, full titles); Down = actions. Works with or without the controls.
-                KeyEvent.KEYCODE_DPAD_UP -> { view.hideController(); panelNext = true; panel = true; true }
-                KeyEvent.KEYCODE_DPAD_DOWN -> if (!controls) { panelNext = false; panel = true; true } else false
+                // Up / Down = the quick bar; press Down once more for the full panel.
+                KeyEvent.KEYCODE_DPAD_UP -> { view.hideController(); panelFull = false; panel = true; true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> if (!controls) { panelFull = false; panel = true; true } else false
                 KeyEvent.KEYCODE_DPAD_LEFT -> if (!controls) { PlayerManager.exo.seekBack(); view.showController(); true } else false
                 KeyEvent.KEYCODE_DPAD_RIGHT -> if (!controls) { PlayerManager.exo.seekForward(); view.showController(); true } else false
-                KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> { panelNext = false; panel = true; true }
+                KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> { panelFull = true; panel = true; true }
                 KeyEvent.KEYCODE_CAPTIONS -> { drawer = "subs"; true }
                 KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> if (controls) { view.hideController(); true } else false
                 KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_CHANNEL_UP -> { PlayerManager.next(); true }
@@ -270,8 +273,11 @@ fun VideoScreen() {
         }
 
         // "More" panel: actions + up next
-        AnimatedVisibility(panel, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
-            VideoPanel(item, PlayerManager.related(info), panelNext, openDrawer = { d -> panel = false; drawer = d }) { panel = false }
+        AnimatedVisibility(panel && !panelFull, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+            VideoQuickBar(item, openDrawer = { d -> panel = false; drawer = d }) { panel = false }
+        }
+        AnimatedVisibility(panel && panelFull, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+            VideoPanel(item, PlayerManager.related(info), true, openDrawer = { d -> panel = false; drawer = d }) { panel = false }
         }
         if (drawer == "subs") AvPanel(0) { drawer = null }
         if (drawer == "audio") AvPanel(1) { drawer = null }
@@ -294,10 +300,6 @@ private fun VideoPanel(item: Item?, related: List<Item>, focusNext: Boolean, ope
         delay(120)
         runCatching { if (focusNext && upNext.isNotEmpty()) nextFocus.requestFocus() else first.requestFocus() }
     }
-    val favs by Library.favorites.collectAsState()
-    val chans by Library.channels.collectAsState()
-    val fav = item != null && favs.any { it.key == item.key }
-    val following = item?.authorUrl != null && chans.any { it.url == item.authorUrl }
     Column(
         Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.18f to Color(0xE608090D), 1f to C.Bg))
             .padding(top = 44.dp)
@@ -332,34 +334,72 @@ private fun VideoPanel(item: Item?, related: List<Item>, focusNext: Boolean, ope
         }
         Column(Modifier.padding(start = 48.dp, end = 48.dp, bottom = 22.dp)) {
             Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Pill(if (fav) "Đã thích" else "Thích", { item?.let { Library.toggleFavorite(it) } }, Modifier.focusRequester(first),
-                    icon = if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, selected = fav)
-                Pill("Chỉ nghe", { PlayerManager.setAudioOnly(true); close(); Nav.go(Screen.NowPlaying) }, icon = Icons.Rounded.Headphones)
-                val authorUrl = item?.authorUrl
-                if (item != null && authorUrl != null) {
-                    Pill(if (following) "Đã theo dõi" else "Theo dõi", {
-                        val ch = Item(authorUrl, item.author, kind = Kind.CHANNEL)
-                        val wasFollowing = Library.isFollowing(authorUrl)
-                        Library.toggleFollow(ch)
-                        // Signed in with Google: following also subscribes on YouTube (unfollow stays local).
-                        val acc = vn.songtv.app.App.youtubeAccount
-                        val cid = Regex("/channel/(UC[\\w-]{20,})").find(authorUrl)?.groupValues?.get(1)
-                        if (!wasFollowing && acc.signedIn && cid != null) PlayerManager.scope.launch {
-                            runCatching { acc.subscribe(cid) }.onSuccess { Nav.toast.value = "Đã đăng ký kênh trên YouTube" }
-                        }
-                    }, icon = Icons.Rounded.Subscriptions, selected = following)
-                    Pill("Kênh", { close(); Nav.go(Screen.Channel(Item(authorUrl, item.author, kind = Kind.CHANNEL))) }, icon = Icons.Rounded.Person)
-                }
-                val qs = listOf(480, 720, 1080, 1440, 2160)
-                Pill("${Prefs.maxHeight}p", {
-                    Prefs.maxHeight = qs[(qs.indexOf(Prefs.maxHeight) + 1) % qs.size]
-                    PlayerManager.reloadQuality(); Nav.toast.value = "Chất lượng tối đa: ${Prefs.maxHeight}p"
-                }, icon = Icons.Rounded.HighQuality)
-                val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
-                Pill("${Prefs.speed}x", { PlayerManager.setSpeed(speeds[(speeds.indexOf(Prefs.speed) + 1) % speeds.size]) }, icon = Icons.Rounded.Speed)
+                ActionPills(item, Modifier.focusRequester(first), close)
             }
             Spacer(Modifier.height(10.dp))
             PlayerOptionsRow(openDrawer)
+        }
+    }
+}
+
+/** Thích, Chỉ nghe, Theo dõi, Kênh, quality, speed — shared by the quick bar and the full panel. */
+@UnstableApi
+@Composable
+private fun ActionPills(item: Item?, firstModifier: Modifier, close: () -> Unit) {
+    val favs by Library.favorites.collectAsState()
+    val chans by Library.channels.collectAsState()
+    val fav = item != null && favs.any { it.key == item.key }
+    val following = item?.authorUrl != null && chans.any { it.url == item.authorUrl }
+    Pill(if (fav) "Đã thích" else "Thích", { item?.let { Library.toggleFavorite(it) } }, firstModifier,
+        icon = if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, selected = fav)
+    Pill("Chỉ nghe", { PlayerManager.setAudioOnly(true); close(); Nav.go(Screen.NowPlaying) }, icon = Icons.Rounded.Headphones)
+    val authorUrl = item?.authorUrl
+    if (item != null && authorUrl != null) {
+        Pill(if (following) "Đã theo dõi" else "Theo dõi", {
+            val ch = Item(authorUrl, item.author, kind = Kind.CHANNEL)
+            val wasFollowing = Library.isFollowing(authorUrl)
+            Library.toggleFollow(ch)
+            // Signed in with Google: following also subscribes on YouTube (unfollow stays local).
+            val acc = vn.songtv.app.App.youtubeAccount
+            val cid = Regex("/channel/(UC[\\w-]{20,})").find(authorUrl)?.groupValues?.get(1)
+            if (!wasFollowing && acc.signedIn && cid != null) PlayerManager.scope.launch {
+                runCatching { acc.subscribe(cid) }.onSuccess { Nav.toast.value = "Đã đăng ký kênh trên YouTube" }
+            }
+        }, icon = Icons.Rounded.Subscriptions, selected = following)
+        Pill("Kênh", { close(); Nav.go(Screen.Channel(Item(authorUrl, item.author, kind = Kind.CHANNEL))) }, icon = Icons.Rounded.Person)
+    }
+    val qs = listOf(480, 720, 1080, 1440, 2160)
+    Pill("${Prefs.maxHeight}p", {
+        Prefs.maxHeight = qs[(qs.indexOf(Prefs.maxHeight) + 1) % qs.size]
+        PlayerManager.reloadQuality(); Nav.toast.value = "Chất lượng tối đa: ${Prefs.maxHeight}p"
+    }, icon = Icons.Rounded.HighQuality)
+    val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
+    Pill("${Prefs.speed}x", { PlayerManager.setSpeed(speeds[(speeds.indexOf(Prefs.speed) + 1) % speeds.size]) }, icon = Icons.Rounded.Speed)
+}
+
+/**
+ * Quick bar (Up / Down while watching): one line of title and one row of buttons at the bottom,
+ * so most of the video stays visible. Down once more opens the full panel with what's next.
+ */
+@UnstableApi
+@Composable
+private fun VideoQuickBar(item: Item?, openDrawer: (String) -> Unit, close: () -> Unit) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(100); runCatching { first.requestFocus() } }
+    Column(
+        Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.45f to Color(0xCC08090D), 1f to Color(0xF208090D)))
+            .padding(start = 48.dp, end = 48.dp, top = 40.dp, bottom = 22.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(item?.title ?: "", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = Color.White,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(16.dp))
+            Text("▼ Tiếp theo & thêm tuỳ chọn", style = MaterialTheme.typography.labelMedium, color = C.Text3)
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ActionPills(item, Modifier.focusRequester(first), close)
+            PlayerOptionPills(openDrawer)
         }
     }
 }
@@ -368,6 +408,14 @@ private fun VideoPanel(item: Item?, related: List<Item>, focusNext: Boolean, ope
 @UnstableApi
 @Composable
 private fun PlayerOptionsRow(openDrawer: (String) -> Unit) {
+    Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        PlayerOptionPills(openDrawer)
+    }
+}
+
+@UnstableApi
+@Composable
+private fun PlayerOptionPills(openDrawer: (String) -> Unit) {
     var tick by remember { mutableIntStateOf(0) }
     val resize by PlayerManager.resizeMode.collectAsState()
     val sleepAt by PlayerManager.sleepAt.collectAsState()
@@ -377,8 +425,8 @@ private fun PlayerOptionsRow(openDrawer: (String) -> Unit) {
     val subs = remember(tick) { PlayerManager.tracks(S) }
     val curA = remember(tick) { PlayerManager.selectedTrack(T) }
     val curS = remember(tick) { PlayerManager.selectedTrack(S) }
-    // Scrolls sideways instead of squeezing: the last buttons were crushed to a dot ("Bình luận").
-    Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    // Laid out by the caller's scrolling row (the last buttons were once crushed to a dot).
+    run {
         val sel by vn.songtv.app.player.Subs.selected.collectAsState()
         Pill("Phụ đề: ${sel.let { if (it is vn.songtv.app.player.SubChoice.Off) "tắt" else vn.songtv.app.player.Lang.name(it.lang) }}",
             { openDrawer("subs") }, icon = Icons.Rounded.Subtitles)
