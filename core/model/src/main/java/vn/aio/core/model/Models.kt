@@ -181,7 +181,7 @@ fun uploadedLabel(raw: String?, now: Long = System.currentTimeMillis()): String?
         ?: runCatching { java.time.Instant.parse(raw).toEpochMilli() }.getOrNull()
         ?: runCatching { java.time.LocalDate.parse(raw.take(10)).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli() }.getOrNull()
             ?.takeIf { raw.length <= 10 || raw[10] == 'T' }
-        ?: return raw
+        ?: return englishAgo(raw) ?: raw
     val sec = ((now - ms) / 1000).coerceAtLeast(0)
     return when {
         sec < 60 -> "vừa xong"
@@ -192,6 +192,21 @@ fun uploadedLabel(raw: String?, now: Long = System.currentTimeMillis()): String?
         sec < 365 * 86_400 -> "${sec / (30 * 86_400)} tháng trước"
         else -> "${sec / (365 * 86_400)} năm trước"
     }
+}
+
+private val agoRx = Regex("""(\d+)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|wks?|months?|mos?|years?|yrs?)\s*ago""", RegexOption.IGNORE_CASE)
+
+/** "7 yr ago", "2 weeks ago", "Streamed 3 days ago" (YouTube's English text) → "7 năm trước"… */
+private fun englishAgo(raw: String): String? {
+    val m = agoRx.find(raw) ?: return null
+    val n = m.groupValues[1]
+    val u = m.groupValues[2].lowercase()
+    val vi = when {
+        u.startsWith("sec") -> "giây"; u.startsWith("min") -> "phút"; u.startsWith("h") -> "giờ"; u.startsWith("d") -> "ngày"
+        u.startsWith("w") -> "tuần"; u.startsWith("mo") -> "tháng"; u.startsWith("y") -> "năm"; else -> return null
+    }
+    val live = raw.contains("stream", ignoreCase = true)
+    return (if (live) "Phát trực tiếp " else "") + "$n $vi trước"
 }
 
 fun Item.subtitle(): String = buildList {

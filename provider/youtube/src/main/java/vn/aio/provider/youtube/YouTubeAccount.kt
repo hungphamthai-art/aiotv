@@ -170,6 +170,23 @@ class YouTubeAccount(
         return out
     }
 
+    /** YouTube categories the account likes most (music and "people & blogs" left out), most first. */
+    suspend fun likedCategories(): List<String> = liked().map { it.second }.filter { it.isNotBlank() && it != "10" && it != "22" }
+        .groupingBy { it }.eachCount().entries.filter { it.value >= 2 }.sortedByDescending { it.value }.map { it.key }
+
+    /** What is popular in Vietnam right now in one YouTube category (Data API "mostPopular" chart). */
+    suspend fun popular(category: String, region: String = "VN", max: Int = 30): List<Item> {
+        val r = api("GET", "videos?part=snippet,contentDetails,statistics&chart=mostPopular&regionCode=$region&videoCategoryId=$category&maxResults=$max")
+        val a = r.optJSONArray("items") ?: return emptyList()
+        return (0 until a.length()).map { i ->
+            val v = a.getJSONObject(i); val sn = v.getJSONObject("snippet")
+            Item("https://www.youtube.com/watch?v=${v.getString("id")}", sn.optString("title"), author = sn.optString("channelTitle"),
+                authorUrl = "https://www.youtube.com/channel/${sn.optString("channelId")}", thumb = thumb(sn),
+                duration = isoSeconds(v.optJSONObject("contentDetails")?.optString("duration")), kind = Kind.VIDEO,
+                views = v.optJSONObject("statistics")?.optString("viewCount")?.toLongOrNull() ?: -1, uploaded = sn.optString("publishedAt").ifBlank { null })
+        }
+    }
+
     /** Videos the account liked (music videos included: YouTube lists them as videos). */
     suspend fun likedVideos(): List<Item> = liked().map { it.first }
 

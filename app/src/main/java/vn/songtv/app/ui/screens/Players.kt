@@ -316,7 +316,7 @@ fun VideoScreen() {
             val ver by PlayerManager.episodesVersion.collectAsState()
             val series = remember(item, ver) { PlayerManager.seasonEpisodes().first.isNotEmpty() }
             if (series) SeriesPanel(item, close = { level = 0 }, up = { level = 2 }, onHas = { l3Has = it })
-            else VideoPanel(item, PlayerManager.related(info), close = { level = 0 }, up = { level = 2 }, onHas = { l3Has = it })
+            else VideoPanel(item, remember(info) { PlayerManager.upNextFor(info) }, close = { level = 0 }, up = { level = 2 }, onHas = { l3Has = it })
         }
         // "Tập tiếp theo sau 10 giây": thumbnail, title, countdown ring.
         val upNext by PlayerManager.upNext.collectAsState()

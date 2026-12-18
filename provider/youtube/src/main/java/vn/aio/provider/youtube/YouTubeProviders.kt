@@ -74,6 +74,16 @@ class YouTubeProvider(private val account: YouTubeAccount? = null) : MediaProvid
                 .groupingBy { it.author }.eachCount().filterKeys { it.isNotBlank() }.entries.sortedByDescending { it.value }.take(4).map { it.key }
             val shorts = async { runCatching { YouTubeApi.shorts(shortsTopics) }.getOrDefault(emptyList()) }
             val channels = async { runCatching { YouTubeApi.topChannels() }.getOrDefault(emptyList()) }
+            // The categories the account likes (sports, games, science…): what is popular in them now.
+            val catNames = mapOf("1" to "Phim & hoạt hình", "2" to "Ô tô & xe cộ", "15" to "Thú cưng & động vật", "17" to "Thể thao",
+                "19" to "Du lịch & sự kiện", "20" to "Trò chơi", "23" to "Hài", "24" to "Giải trí", "25" to "Tin tức & chính trị",
+                "26" to "Mẹo & phong cách", "27" to "Giáo dục", "28" to "Khoa học & công nghệ", "29" to "Phi lợi nhuận")
+            val catRows = async {
+                val a = acc ?: return@async emptyList<Row>()
+                runCatching { a.likedCategories() }.getOrDefault(emptyList()).filter { it in catNames }.take(3).mapNotNull { c ->
+                    runCatching { a.popular(c) }.getOrNull()?.takeIf { it.size >= 5 }?.let { Row("${catNames[c]} · đang thịnh hành", it, id = "youtube:cat:$c") }
+                }
+            }
             val p = personal.await(); val h = home.await()
             val subs = h.filter { it.id == "youtube:subscriptions" }.map { it.copy(title = "Tải lên gần đây") }
             val again = h.filter { it.id == "youtube:again" }
@@ -87,11 +97,15 @@ class YouTubeProvider(private val account: YouTubeAccount? = null) : MediaProvid
             out += subs
             shorts.await().takeIf { it.size >= 4 }?.let { out += Row("Shorts", it, id = "youtube:shorts") }
             topics.getOrNull(0)?.let { out += it }
+            val cats = catRows.await()
+            cats.getOrNull(0)?.let { out += it }
             channels.await().takeIf { it.size >= 3 }?.let { out += Row("Những kênh bạn xem nhiều nhất", it, id = "youtube:topchannels") }
             topics.getOrNull(1)?.let { out += it }
             forYou.getOrNull(1)?.let { out += it }
+            cats.getOrNull(1)?.let { out += it }
             YouTubeApi.listenAgain().takeIf { it.size >= 4 }?.let { out += Row("Nghe lại", it, id = "youtube:listenagain") }
             topics.getOrNull(2)?.let { out += it }
+            cats.getOrNull(2)?.let { out += it }
             out += again
             forYou.getOrNull(2)?.let { out += it }
             out += topics.drop(3)

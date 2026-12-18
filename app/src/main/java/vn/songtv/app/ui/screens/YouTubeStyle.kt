@@ -146,17 +146,20 @@ internal fun YtCard(item: Item, progress: Float, onClick: () -> Unit, onLong: ()
     val scale = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
     val ring = with(LocalDensity.current) { 3.dp.toPx() }
+    // While its preview plays the card stays at its normal size: the video surface does not
+    // follow the zoom, so a zoomed card showed the picture shifted inside its frame.
+    val showing by vn.songtv.app.player.Preview.showing.collectAsState()
+    val previewing = preview && showing == item.key
+    LaunchedEffect(focused.value, previewing) {
+        val t = if (focused.value && !previewing) 1.05f else 1f
+        if (Motion.focusMs == 0) scale.snapTo(t) else scale.animateTo(t, tween(Motion.focusMs))
+    }
     Column(modifier.width(296.dp)) {
         Surface(
             onClick = onClick, onLongClick = onLong,
             modifier = Modifier.size(296.dp, 166.dp)
                 .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
-                .onFocusChanged {
-                    if (it.isFocused != focused.value) {
-                        focused.value = it.isFocused
-                        scope.launch { val t = if (it.isFocused) 1.05f else 1f; if (Motion.focusMs == 0) scale.snapTo(t) else scale.animateTo(t, tween(Motion.focusMs)) }
-                    }
-                }
+                .onFocusChanged { if (it.isFocused != focused.value) focused.value = it.isFocused }
                 .drawWithContent {
                     drawContent()
                     if (focused.value) drawRoundRect(Color.White, Offset(ring / 2, ring / 2), Size(size.width - ring, size.height - ring), CornerRadius(12.dp.toPx()), style = Stroke(ring))

@@ -58,6 +58,7 @@ object Library {
     /** [dir] is `filesDir/library`. Reads happen on a background thread. */
     fun init(dir: File, background: Boolean = true) {
         store = JsonFileStore(dir)
+        Interests.init(dir)
         if (background) Thread({ ensureLoaded() }, "library-load").start() else ensureLoaded()
     }
 

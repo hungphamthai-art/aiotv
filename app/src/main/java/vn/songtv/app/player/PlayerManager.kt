@@ -182,6 +182,35 @@ object PlayerManager {
     fun related(si: org.schabi.newpipe.extractor.stream.StreamInfo?): List<Item> =
         si?.relatedItems?.mapNotNull { Item.from(it) }?.filter { it.isStream } ?: emptyList()
 
+    /**
+     * What to watch next, closer to YouTube's own mix: the videos related to this one, at most two
+     * per channel (so the list is not one channel only), interleaved with suggestions from the
+     * viewer's own likes and history; nothing just watched, no live streams.
+     */
+    fun upNextFor(si: org.schabi.newpipe.extractor.stream.StreamInfo?): List<Item> {
+        val cur = current.value
+        val recent = (Library.history.value.take(80) + Library.googleHistory.value.take(150)).map { it.key }.toHashSet()
+        cur?.let { recent += it.key }
+        val perChannel = HashMap<String, Int>()
+        fun ok(i: Item): Boolean {
+            if (i.key in recent || i.isLive || !i.isStream) return false
+            val ch = i.author.lowercase()
+            val n = perChannel[ch] ?: 0
+            if (n >= 2) return false
+            perChannel[ch] = n + 1; recent += i.key; return true
+        }
+        val rel = related(si).filter { ok(it) }
+        // Personal picks, closest to what is watched lately first; related ones lightly re-ranked too.
+        val mine = vn.aio.provider.youtube.YouTubeApi.lastForYou.sortedByDescending { vn.aio.core.data.Interests.score(it) }.filter { ok(it) }
+        val out = ArrayList<Item>(); var a = 0; var b = 0
+        // two related, one personal, repeating
+        while (out.size < 40 && (a < rel.size || b < mine.size)) {
+            repeat(2) { if (a < rel.size) out += rel[a++] }
+            if (b < mine.size) out += mine[b++]
+        }
+        return out
+    }
+
     fun init(ctx: Context) {
         Resolver.initDisplay(ctx)
         // Legacy text decoding on: a raw subtitle track (e.g. VTT side-loaded by some source) must
@@ -410,10 +439,17 @@ object PlayerManager {
     private fun recordWatch(item: Item) {
         recordJob?.cancel()
         val id = item.videoId ?: return
-        if (!isYouTube(item.url) || !Prefs.ytRecord) return
+        if (!isYouTube(item.url)) return
         recordJob = scope.launch {
             kotlinx.coroutines.delay(30_000)
             if (current.value?.key != item.key) return@launch
+            // Learn: 30 s watched counts once, a long watch more (see below).
+            vn.aio.core.data.Interests.learn(item, if (Library.isFavorite(item)) 2.0 else 1.0)
+            launch {
+                kotlinx.coroutines.delay(150_000)
+                if (current.value?.key == item.key) vn.aio.core.data.Interests.learn(item, 1.0)
+            }
+            if (!Prefs.ytRecord) return@launch
             val acc = runCatching { vn.songtv.app.App.youtubeAccount }.getOrNull() ?: return@launch
             if (acc.signedIn) runCatching { acc.recordWatched(id) }
         }
@@ -716,8 +752,7 @@ object PlayerManager {
             val candidates = if (cur.kind == Kind.SONG) {
                 runCatching { YouTubeApi.mix(cur) }.getOrDefault(emptyList())
             } else {
-                info.value?.relatedItems?.mapNotNull { Item.from(it) }?.filter { it.isStream && !it.isLive }
-                    ?: emptyList()
+                upNextFor(info.value)
             }
             val pick = candidates.filter { it.key !in recent }.ifEmpty { candidates.drop(1) }
             if (pick.isEmpty()) return@launch

@@ -32,7 +32,11 @@ object ViText {
     @Volatile private var ready = false
     @Volatile private var failed = false
 
-    fun init(ctx: Context) { dir = File(ctx.filesDir, "vi_text").apply { mkdirs() }; load() }
+    fun init(ctx: Context) {
+        dir = File(ctx.filesDir, "vi_text").apply { mkdirs() }; load()
+        // ML Kit normally starts itself from its manifest provider; make sure, and never crash.
+        runCatching { com.google.mlkit.common.sdkinternal.MlKitContext.initializeIfNeeded(ctx.applicationContext) }.onFailure { failed = true }
+    }
 
     private fun file() = dir?.let { File(it, "cache.json") }
 
@@ -57,7 +61,9 @@ object ViText {
     /** Cached translation, if this text was translated before (no work). */
     fun cached(text: String?): String? = text?.let { synchronized(mem) { mem[it.trim()] } }
 
-    private suspend fun client(): Translator? {
+    private suspend fun client(): Translator? = runCatching { clientOrThrow() }.getOrElse { failed = true; null }
+
+    private suspend fun clientOrThrow(): Translator? {
         if (failed) return null
         translator?.let { if (ready) return it }
         val t = translator ?: Translation.getClient(
@@ -81,9 +87,11 @@ object ViText {
         return lock.withLock {
             cached(key)?.let { return@withLock it }
             val t = client() ?: return@withLock text
-            val out = suspendCoroutine<String?> { c ->
-                t.translate(key).addOnSuccessListener { c.resume(it) }.addOnFailureListener { c.resume(null) }
-            }
+            val out = runCatching {
+                suspendCoroutine<String?> { c ->
+                    t.translate(key).addOnSuccessListener { c.resume(it) }.addOnFailureListener { c.resume(null) }
+                }
+            }.getOrNull()
             if (out.isNullOrBlank()) text
             else {
                 synchronized(mem) { mem[key] = out }
@@ -97,5 +105,5 @@ object ViText {
 /** Shows [text] at once (or its cached Vietnamese), then switches to the Vietnamese when ready. */
 @Composable
 fun rememberVi(text: String?): State<String?> = produceState(ViText.cached(text) ?: text, text) {
-    value = ViText.vi(text)
+    value = try { ViText.vi(text) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { text }
 }

@@ -107,20 +107,23 @@ object YouTubeApi {
      */
     /** "Làm mới" on the YouTube home: each round picks other seeds and skips what was shown before. */
     @Volatile var refreshRound = 0
+    /** The latest personal suggestions (for the player's "up next" mix). */
+    @Volatile var lastForYou: List<Item> = emptyList()
     private val shownForYou = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
 
     suspend fun forYouVideos(liked: List<Item>, watchedHere: List<Item> = emptyList()): List<Row> = coroutineScope {
         Library.ready.await()
         // Account signals only: Google watch history (recent + most watched) and liked videos.
         val gh = (watchedHere + Library.googleHistory.value).filter { it.kind == Kind.VIDEO }.distinctBy { it.key }
-        val watched = (gh.take(12) + gh.sortedByDescending { it.count }.take(12)).distinctBy { it.key }
+        // Recent viewing first (what the viewer is into now), then the all-time favourites.
+        val watched = (gh.take(16) + gh.sortedByDescending { it.count }.take(8)).distinctBy { it.key }
         val likedKeys = liked.map { it.key }.toSet()
         val round = refreshRound
-        val seeds = if (round == 0) Recommender.seeds(liked.take(20), watched.take(20), 7)
+        val seeds = if (round == 0) Recommender.seeds(liked.take(20), watched.take(24), 10)
         else {
             val r = kotlin.random.Random(round * 7919L + System.currentTimeMillis() / 60_000)
             val wPool = (gh.take(40) + gh.sortedByDescending { it.count }.take(40)).distinctBy { it.key }
-            Recommender.seeds(liked.take(80).shuffled(r).take(20), wPool.shuffled(r).take(20), 7)
+            Recommender.seeds(liked.take(80).shuffled(r).take(20), wPool.shuffled(r).take(24), 10)
         }
         if (seeds.isEmpty()) return@coroutineScope emptyList()
         val gate = kotlinx.coroutines.sync.Semaphore(3)
@@ -131,6 +134,7 @@ object YouTubeApi {
         val favs = Library.channels.value.map { it.url.substringAfterLast('/') }.toSet()
         val rows = mutableListOf<Row>()
         Recommender.blend(lists.map { Recommender.Seeded(it.third, it.second) }, exclude, favs, limit = 48)
+            .also { lastForYou = it }
             .also { synchronized(shownForYou) { it.forEach { v -> shownForYou += v.key }; while (shownForYou.size > 1500) shownForYou.remove(shownForYou.first()) } }
             .takeIf { it.size >= 6 }?.let { all ->
                 // Two or three rows of recommendations before anything else (16 each).
@@ -143,9 +147,10 @@ object YouTubeApi {
         val used = HashSet<String>(rows.flatMap { r -> r.items.map { it.key } })
         val seenAuthors = HashSet<String>()
         lists.filter { it.third.isNotEmpty() && it.first.author.isNotBlank() }.forEach { (s, _, l) ->
-            if (!seenAuthors.add(s.author.lowercase())) return@forEach
+            val name = s.author.removeSuffix(" - Topic").trim()
+            if (!seenAuthors.add(name.lowercase())) return@forEach
             val items = l.filter { it.key !in exclude && it.key !in used }.take(20)
-            if (items.size >= 5) { used += items.map { it.key }; rows += Row("${s.author} và các chủ đề khác", items, id = "youtube:topic:${s.key}", source = "youtube") }
+            if (items.size >= 5) { used += items.map { it.key }; rows += Row("$name và các chủ đề khác", items, id = "youtube:topic:${s.key}", source = "youtube") }
         }
         rows.filter { it.items.size >= 4 }
     }
