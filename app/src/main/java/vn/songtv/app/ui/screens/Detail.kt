@@ -1,5 +1,11 @@
 package vn.songtv.app.ui.screens
 
+import androidx.compose.ui.text.withStyle
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.ui.draw.clipToBounds
 import vn.songtv.app.player.PlayerManager
 import vn.songtv.app.ui.Screen
@@ -97,78 +103,105 @@ fun DetailScreen(item: Item) {
             )
         }
         Box(Modifier.fillMaxSize().drawWithCache {
-            val l = Brush.horizontalGradient(0f to C.Bg, 0.4f to C.Bg.copy(alpha = 0.9f), 0.75f to C.Bg.copy(alpha = 0.2f), 1f to Color.Transparent)
-            val b = Brush.verticalGradient(0.4f to Color.Transparent, 1f to C.Bg)
+            val l = Brush.horizontalGradient(0f to C.Bg.copy(alpha = 0.85f), 0.35f to C.Bg.copy(alpha = 0.45f), 0.7f to Color.Transparent)
+            val b = Brush.verticalGradient(0.30f to Color.Transparent, 0.62f to C.Bg.copy(alpha = 0.92f), 0.72f to C.Bg)
             onDrawBehind { drawRect(l); drawRect(b) }
         })
         // The list starts BELOW the top bar (76 dp) and is clipped there, so scrolled text never
         // runs under the menu (it used to overlap "Trang chủ / Phim lẻ / Phim bộ").
         LazyColumn(Modifier.fillMaxSize().padding(top = 76.dp).clipToBounds(), contentPadding = PaddingValues(top = 12.dp, bottom = 60.dp)) {
             item {
-                Column(Modifier.padding(start = 48.dp).widthIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val show = it
+                val progress by Library.progress.collectAsState()
+                val ratings by Library.ratings.collectAsState()
+                val rating = ratings[show.key] ?: 0
+                // P7: what "Phát" means here — the movie, the episode in progress, or episode 1.
+                val lastEp = progress.entries.filter { e -> e.key.startsWith(show.url + ":") }.maxByOrNull { e -> e.value.at }
+                val epTarget: Item? = when {
+                    show.kind != Kind.SERIES -> null
+                    lastEp != null -> m?.episodes?.firstOrNull { e -> "${show.url}:${e.season}:${e.episode}" == lastEp.key }?.let { e ->
+                        if (lastEp.value.resumable || m.episodes.indexOf(e) == m.episodes.lastIndex) episodeItem(show, e)
+                        else m.episodes.getOrNull(m.episodes.indexOf(e) + 1)?.let { n -> episodeItem(show, n) }
+                    }
+                    else -> m?.episodes?.firstOrNull { e -> e.season > 0 }?.let { e -> episodeItem(show, e) }
+                }
+                val movieProg = progress[show.key]
+                val resumeProg = if (show.kind == Kind.MOVIE) movieProg?.takeIf { p -> p.resumable } else lastEp?.value?.takeIf { p -> p.resumable }
+                val watched = show.kind == Kind.MOVIE && movieProg?.let { p -> p.dur > 0 && p.pos >= p.dur * 0.9 } == true
+                val playLabel = when {
+                    show.kind == Kind.MOVIE -> if (resumeProg != null) "Tiếp tục xem" else "Phát"
+                    epTarget != null -> (if (lastEp != null) "Tiếp tục " else "Phát ") + epTarget.title.substringAfter(" · ").substringBefore(" ")
+                    else -> null
+                }
+                val trailer = m?.trailers?.firstOrNull() ?: it.trailerYt
+
+                // ---- Top: title art, progress, buttons (over the backdrop) ----
+                Column(Modifier.padding(start = 48.dp, top = 56.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     var logoOk by remember(it.logo) { mutableStateOf(it.logo != null) }
                     if (it.logo != null && logoOk) AsyncImage(
-                        it.logo, it.title, contentScale = ContentScale.Fit, alignment = Alignment.CenterStart,
-                        onError = { logoOk = false }, modifier = Modifier.heightIn(max = 100.dp).widthIn(max = 400.dp),
-                    ) else Text(it.title, style = MaterialTheme.typography.displaySmall.copy(fontSize = 38.sp, fontWeight = FontWeight.Black), color = Color.White, maxLines = 2)
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        it.rating?.let { r -> Text("★ $r", style = MaterialTheme.typography.titleSmall, color = Color(0xFFF5C518)) }
-                        listOfNotNull(it.year, if (it.kind == Kind.SERIES) "Series" else "Phim", it.runtime, it.genres).forEach { p ->
-                            Text(p, style = MaterialTheme.typography.titleSmall, color = C.Text)
+                        it.logo, it.title, contentScale = ContentScale.Fit, alignment = Alignment.BottomStart,
+                        onError = { logoOk = false }, modifier = Modifier.height(110.dp).widthIn(max = 420.dp),
+                    ) else Text(it.title, style = MaterialTheme.typography.displaySmall.copy(fontSize = 44.sp, fontWeight = FontWeight.Black, lineHeight = 48.sp),
+                        color = Color.White, maxLines = 2, modifier = Modifier.widthIn(max = 560.dp))
+                    // Resume bar, like "34/52ph".
+                    resumeProg?.let { p ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.width(300.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x66FFFFFF))) {
+                                Box(Modifier.fillMaxWidth((p.pos.toFloat() / p.dur).coerceIn(0f, 1f)).fillMaxHeight().background(C.Accent))
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Text("${p.pos / 60_000}/${(p.dur / 60_000).coerceAtLeast(1)}ph" + if (show.kind == Kind.SERIES) " · " + (epTarget?.title?.substringAfter(" · ")?.substringBefore(" ") ?: "") else "",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = C.Text2)
                         }
                     }
-                    it.description?.let { d -> Text(d, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 22.sp), color = C.Text2, maxLines = 5, overflow = TextOverflow.Ellipsis) }
-                    if (m != null && m.cast.isNotEmpty()) Text("Diễn viên: " + m.cast.joinToString(", "), style = MaterialTheme.typography.bodyMedium, color = C.Text3, maxLines = 2)
-                    if (m != null && m.director.isNotEmpty()) Text("Đạo diễn: " + m.director.joinToString(", "), style = MaterialTheme.typography.bodyMedium, color = C.Text3, maxLines = 1)
-                    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        val trailer = m?.trailers?.firstOrNull() ?: it.trailerYt
-                        val show = it
-                        // P7: what "Phát" means here — the movie, the episode in progress, or episode 1.
-                        val progress by Library.progress.collectAsState()
-                        val lastEp = progress.entries.filter { e -> e.key.startsWith(show.url + ":") }.maxByOrNull { e -> e.value.at }
-                        val epTarget: Item? = when {
-                            show.kind != Kind.SERIES -> null
-                            lastEp != null -> m?.episodes?.firstOrNull { e -> "${show.url}:${e.season}:${e.episode}" == lastEp.key }?.let { e ->
-                                if (lastEp.value.resumable || m.episodes.indexOf(e) == m.episodes.lastIndex) episodeItem(show, e)
-                                else m.episodes.getOrNull(m.episodes.indexOf(e) + 1)?.let { n -> episodeItem(show, n) }
-                            }
-                            else -> m?.episodes?.firstOrNull { e -> e.season > 0 }?.let { e -> episodeItem(show, e) }
-                        }
-                        val movieResume = show.kind == Kind.MOVIE && progress[show.key]?.resumable == true
-                        val playLabel = when {
-                            show.kind == Kind.MOVIE -> if (movieResume) "Tiếp tục xem" else "Phát"
-                            epTarget != null -> (if (lastEp != null) "Tiếp tục " else "Phát ") + epTarget.title.substringAfter(" · ").substringBefore(" ")
-                            else -> null
-                        }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (playLabel != null) Pill(playLabel, {
                             val target = epTarget ?: show
                             m?.episodes?.let { eps -> PlayerManager.setEpisodes(eps.map { e -> episodeItem(show, e) }) }
                             Nav.go(Screen.Streams(target))
                         }, Modifier.focusRequester(first), icon = Icons.Rounded.PlayArrow, primary = true)
-                        if (trailer != null) Pill("Trailer", { playTrailer(it.copy(trailerYt = trailer)) }, if (playLabel == null) Modifier.focusRequester(first) else Modifier, icon = Icons.Rounded.PlayArrow, primary = playLabel == null)
-                        Pill(
-                            if (inList) "Trong danh sách" else "Danh sách của tôi", { Library.toggleWatchlist(show) },
-                            if (trailer == null && playLabel == null) Modifier.focusRequester(first) else Modifier,
-                            icon = if (inList) Icons.Rounded.Check else Icons.Rounded.Add,
-                        )
+                        if (trailer != null) LabeledRound(Icons.Rounded.Movie, "Trailer", { playTrailer(it.copy(trailerYt = trailer)) }, if (playLabel == null) Modifier.focusRequester(first) else Modifier)
+                        LabeledRound(if (inList) Icons.Rounded.Check else Icons.Rounded.Add, if (inList) "Trong danh sách" else "Thêm vào danh sách", { Library.toggleWatchlist(show) },
+                            if (trailer == null && playLabel == null) Modifier.focusRequester(first) else Modifier, active = inList)
+                        LabeledRound(Icons.Rounded.ThumbUp, if (rating > 0) "Đã thích" else "Thích", { Library.rate(show, if (rating > 0) 0 else 1) }, active = rating > 0)
+                        LabeledRound(Icons.Rounded.ThumbDown, if (rating < 0) "Không thích (bỏ chọn)" else "Không thích", { Library.rate(show, if (rating < 0) 0 else -1) }, active = rating < 0)
+                        if (show.kind == Kind.MOVIE) LabeledRound(Icons.Rounded.DoneAll, if (watched) "Đã xem" else "Đánh dấu đã xem",
+                            { if (watched) Library.clearProgress(show) else Library.markWatched(show) }, active = watched)
                     }
-                    // Personal rating + watched state (they shape "Gợi ý cho bạn").
-                    val ratings by Library.ratings.collectAsState()
-                    val rating = ratings[it.key] ?: 0
-                    val prog by Library.progress.collectAsState()
-                    val watched = it.kind == Kind.MOVIE && prog[it.key]?.let { p -> p.dur > 0 && p.pos >= p.dur * 0.9 } == true
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Pill(if (rating > 0) "Đã thích" else "Thích", { Library.rate(it, if (rating > 0) 0 else 1) },
-                            icon = Icons.Rounded.ThumbUp, selected = rating > 0)
-                        Pill(if (rating < 0) "Đã chọn không thích" else "Không thích", { Library.rate(it, if (rating < 0) 0 else -1) },
-                            icon = Icons.Rounded.ThumbDown, selected = rating < 0)
-                        if (it.kind == Kind.MOVIE) Pill(if (watched) "Đã xem" else "Đánh dấu đã xem",
-                            { if (watched) Library.clearProgress(it) else Library.markWatched(it) }, icon = Icons.Rounded.Check, selected = watched)
+                }
+                // ---- Bottom: details left, people & genres right (on the dark area) ----
+                Row(Modifier.padding(start = 48.dp, end = 48.dp, top = 40.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
+                    Column(Modifier.weight(1.6f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            it.year?.let { y -> Text(y, style = MaterialTheme.typography.titleMedium, color = C.Text2) }
+                            Text(if (it.kind == Kind.SERIES) (m?.episodes?.map { e -> e.season }?.distinct()?.count { x -> x > 0 }?.takeIf { n -> n > 0 }?.let { n -> "Phim bộ · $n mùa" } ?: "Phim bộ") else "Phim lẻ",
+                                style = MaterialTheme.typography.titleMedium, color = C.Text2)
+                            it.runtime?.let { r -> Text(r.replace(Regex("(?i)\\s*min(utes?)?"), " phút").replace(Regex("(?i)(\\d+)\\s*h\\b"), "$1 giờ"), style = MaterialTheme.typography.titleMedium, color = C.Text2) }
+                            it.rating?.let { r -> Badge("IMDb $r", Color(0xFFF5C518)) }
+                        }
+                        it.description?.let { d ->
+                            Text(d, style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold),
+                                color = C.Text, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                        }
                     }
-                    Text(
-                        "Phát qua add-on Stremio hoặc máy chủ Jellyfin của bạn (Cài đặt → Tài khoản & nguồn). Thông tin phim từ Cinemeta.",
-                        style = MaterialTheme.typography.bodySmall, color = C.Text3,
-                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        if (m != null && m.cast.isNotEmpty()) {
+                            var all by remember { mutableStateOf(false) }
+                            val shown = if (all) m.cast else m.cast.take(3)
+                            Surface(onClick = { all = !all }, shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
+                                colors = ClickableSurfaceDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color(0x1FFFFFFF)),
+                                scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)) {
+                                PeopleLine("Diễn viên: ", shown.joinToString(", "), if (m.cast.size > 3) (if (all) " thu gọn" else ", thêm") else "", Modifier.padding(4.dp))
+                            }
+                        }
+                        if (m != null && m.director.isNotEmpty()) PeopleLine("Đạo diễn: ", m.director.joinToString(", "), "", Modifier.padding(horizontal = 4.dp))
+                        val genres = it.genres?.split(",")?.map { g -> g.trim() }?.filter { g -> g.isNotEmpty() }.orEmpty()
+                        if (genres.isNotEmpty()) {
+                            val names = remember(genres, it.kind) { val list = Media.genres(if (it.kind == Kind.SERIES) Kind.SERIES else Kind.MOVIE); genres.map { g -> list.firstOrNull { x -> x.first == g }?.second ?: g } }
+                            PeopleLine("Thể loại: ", names.joinToString(", "), "", Modifier.padding(horizontal = 4.dp))
+                        }
+                        Text("Thông tin phim từ Cinemeta · phát qua add-on Stremio hoặc Jellyfin của bạn.", style = MaterialTheme.typography.labelSmall, color = C.Text3, modifier = Modifier.padding(horizontal = 4.dp))
+                    }
                 }
             }
             when {
@@ -247,6 +280,39 @@ private fun Episodes(show: Item, eps: List<Episode>) {
 @Suppress("unused")
 private val keep = Modifier.clip(RoundedCornerShape(1.dp))
 
+
+/** Round icon button with its name shown under it while focused (Netflix-style + / 👍 buttons). */
+@Composable
+private fun LabeledRound(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, active: Boolean = false) {
+    var focused by remember { mutableStateOf(false) }
+    Box(contentAlignment = Alignment.TopCenter) {
+        Surface(
+            onClick = onClick, modifier = modifier.size(46.dp).onFocusChanged { f -> focused = f.isFocused }
+                .border(1.5.dp, if (active) C.Accent else Color(0x99FFFFFF), androidx.compose.foundation.shape.CircleShape),
+            shape = ClickableSurfaceDefaults.shape(androidx.compose.foundation.shape.CircleShape),
+            colors = ClickableSurfaceDefaults.colors(containerColor = if (active) C.Accent.copy(alpha = 0.25f) else Color(0x33000000), contentColor = Color.White,
+                focusedContainerColor = Color.White, focusedContentColor = Color.Black),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.1f),
+        ) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { androidx.tv.material3.Icon(icon, label, Modifier.size(22.dp)) } }
+        if (focused) Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1,
+            modifier = Modifier.padding(top = 52.dp).background(Color(0xCC000000), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
+    }
+}
+
+@Composable
+private fun PeopleLine(label: String, names: String, more: String, modifier: Modifier = Modifier) {
+    Text(androidx.compose.ui.text.buildAnnotatedString {
+        withStyle(androidx.compose.ui.text.SpanStyle(color = C.Text3)) { append(label) }
+        withStyle(androidx.compose.ui.text.SpanStyle(color = C.Text)) { append(names) }
+        if (more.isNotEmpty()) withStyle(androidx.compose.ui.text.SpanStyle(color = C.Text2, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) { append(more) }
+    }, style = MaterialTheme.typography.titleSmall.copy(fontSize = 16.sp, lineHeight = 23.sp), modifier = modifier)
+}
+
+@Composable
+private fun Badge(text: String, color: Color) {
+    Text(text, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = color,
+        modifier = Modifier.border(1.dp, color.copy(alpha = 0.7f), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp))
+}
 
 /** An episode as a playable item: "<show url>:<season>:<episode>", show artwork, episode text. */
 fun episodeItem(show: Item, e: Episode) = Item(
