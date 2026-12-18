@@ -192,11 +192,11 @@ object PlayerManager {
             // Taps decoded PCM for the music visualizer (real audio, not simulated); passthrough
             // (Dolby / DTS to a receiver) never reaches processors, so it is left untouched.
             override fun buildAudioSink(context: android.content.Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): androidx.media3.exoplayer.audio.AudioSink =
-                androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                AudioSpectrum.Sink(androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .setAudioProcessors(arrayOf(androidx.media3.exoplayer.audio.TeeAudioProcessor(AudioSpectrum)))
-                    .build()
+                    .build())
         }.setEnableDecoderFallback(true)
         exo = ExoPlayer.Builder(ctx, renderers)
             .setAudioAttributes(

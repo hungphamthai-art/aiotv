@@ -131,7 +131,7 @@ fun MiniPlayer(modifier: Modifier = Modifier, floating: Boolean = false) {
             kotlinx.coroutines.delay(500)
         }
     }
-    if (vis) androidx.compose.runtime.LaunchedEffect(Unit) { while (true) androidx.compose.runtime.withFrameNanos { t -> vn.songtv.app.player.AudioSpectrum.decay(); frame = t } }
+    if (vis) androidx.compose.runtime.LaunchedEffect(Unit) { while (true) androidx.compose.runtime.withFrameNanos { t -> vn.songtv.app.player.AudioSpectrum.frame(t, PlayerManager.exo.isPlaying); frame = t } }
 
     @Composable fun Bars() {
         if (vis) androidx.compose.foundation.Canvas(Modifier.padding(start = 8.dp).size(16.dp, 16.dp)) {

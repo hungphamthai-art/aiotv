@@ -164,7 +164,7 @@ fun NowPlayingScreen() {
             val goal = if (PlayerManager.exo.isPlaying && Prefs.vinyl && !lite) 200f else 0f
             speed += (goal - speed) * (dt * 1.6f).coerceAtMost(1f)
             angle = (angle + speed * dt) % 360f
-            AudioSpectrum.decay()
+            AudioSpectrum.frame(t, PlayerManager.exo.isPlaying)
             clock = t
         }
     }
@@ -223,7 +223,7 @@ fun NowPlayingScreen() {
                 Text(cur.author, style = MaterialTheme.typography.titleMedium, color = C.Text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(12.dp))
                 SeekBar(pos, dur, accent, Modifier.width(if (artMode) 520.dp else 390.dp))
-                if (vis) Spectrum(accent, second, { clock }, Modifier.width(if (artMode) 520.dp else 390.dp).height(26.dp).padding(top = 6.dp))
+                if (vis) Spectrum(accent, second, { clock }, Modifier.width(if (artMode) 520.dp else 390.dp).padding(top = 6.dp))
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MusicButton(Icons.Rounded.Shuffle, "Trộn", accent, { PlayerManager.shuffleQueue(); Nav.toast.value = "Đã trộn hàng chờ" })
@@ -348,19 +348,29 @@ private fun SeekBar(pos: Long, dur: Long, accent: Color, modifier: Modifier) {
     }
 }
 
-/** Bars from the measured spectrum (AudioSpectrum); flat when no real audio is measured. */
+/**
+ * Bars from the measured spectrum (AudioSpectrum, synced to what is heard and eased every frame),
+ * with slowly falling peak markers and a faint reflection. Flat when no real audio is measured.
+ */
 @UnstableApi
 @Composable
 private fun Spectrum(accent: Color, second: Color, clock: () -> Long, modifier: Modifier) {
-    Canvas(modifier) {
+    Canvas(modifier.height(40.dp)) {
         clock() // redraw every frame
         val n = AudioSpectrum.BANDS; val gap = 3 * density
         val bw = (size.width - gap * (n - 1)) / n
-        val brush = Brush.verticalGradient(listOf(second, accent), 0f, size.height)
+        val floor = size.height * 0.72f            // bars above, reflection below
+        val barH = floor
+        val brush = Brush.verticalGradient(listOf(second, accent), 0f, floor)
+        val refl = Brush.verticalGradient(listOf(accent.copy(alpha = 0.28f), Color.Transparent), floor, size.height)
         for (i in 0 until n) {
             val v = AudioSpectrum.bands[i].coerceIn(0f, 1f)
-            val h = (size.height * v).coerceAtLeast(2 * density)
-            drawRoundRect(brush, Offset(i * (bw + gap), size.height - h), Size(bw, h), CornerRadius(bw / 2), alpha = 0.55f + 0.45f * v)
+            val h = (barH * v).coerceAtLeast(2 * density)
+            val x = i * (bw + gap)
+            drawRoundRect(brush, Offset(x, floor - h), Size(bw, h), CornerRadius(bw / 2), alpha = 0.6f + 0.4f * v)
+            drawRoundRect(refl, Offset(x, floor + 1.5f * density), Size(bw, (h * 0.35f).coerceAtMost(size.height - floor)), CornerRadius(bw / 2))
+            val p = AudioSpectrum.peaks[i].coerceIn(0f, 1f)
+            if (p > 0.04f) drawRoundRect(Color.White.copy(alpha = 0.75f), Offset(x, floor - barH * p - 3 * density), Size(bw, 2 * density), CornerRadius(1 * density))
         }
     }
 }
