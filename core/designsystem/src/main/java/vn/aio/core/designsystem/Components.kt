@@ -264,7 +264,7 @@ val sp14 = 14.sp
 fun PingPongText(
     text: String, style: androidx.compose.ui.text.TextStyle, modifier: Modifier = Modifier,
     color: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified,
-    speedDpPerSec: Float = 34f, pauseMs: Int = 1400,
+    speedDpPerSec: Float = 16f, pauseMs: Int = 2600,
 ) {
     androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
         val measurer = androidx.compose.ui.text.rememberTextMeasurer()
@@ -273,10 +273,11 @@ fun PingPongText(
         val textPx = androidx.compose.runtime.remember(text, style, maxPx) { measurer.measure(text, style, maxLines = 1, softWrap = false).size.width.toFloat() }
         val overflow = textPx - maxPx
         if (overflow <= 1f) { Text(text, style = style, color = color, maxLines = 1, softWrap = false); return@BoxWithConstraints }
-        val ms = ((overflow / density.density) / speedDpPerSec * 1000).toInt().coerceAtLeast(600)
+        // Slow, calm glide: short overflows still take a few seconds, then it rests at each end.
+        val ms = ((overflow / density.density) / speedDpPerSec * 1000).toInt().coerceIn(3500, 30_000)
         val inf = androidx.compose.animation.core.rememberInfiniteTransition(label = "pp")
         val f by inf.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(
-            androidx.compose.animation.core.tween(ms, delayMillis = pauseMs, easing = androidx.compose.animation.core.LinearEasing),
+            androidx.compose.animation.core.tween(ms, delayMillis = pauseMs, easing = androidx.compose.animation.core.FastOutSlowInEasing),
             androidx.compose.animation.core.RepeatMode.Reverse), label = "f")
         Box(
             Modifier.fillMaxWidth().clipToBounds()
