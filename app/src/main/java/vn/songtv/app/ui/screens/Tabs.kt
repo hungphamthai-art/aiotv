@@ -1,0 +1,347 @@
+package vn.songtv.app.ui.screens
+
+import kotlinx.coroutines.launch
+import vn.aio.core.designsystem.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.media3.common.util.UnstableApi
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Surface
+import androidx.tv.material3.Text
+import vn.songtv.app.BuildConfig
+import vn.aio.core.model.Item
+import vn.aio.core.model.Kind
+import vn.aio.core.data.Library
+import vn.songtv.app.data.Prefs
+import vn.aio.core.data.Media
+import vn.aio.core.provider.Section as AioSection
+import vn.aio.core.provider.SearchScope
+import vn.aio.core.model.Row as DataRow
+import vn.songtv.app.player.PlayerManager
+import vn.songtv.app.ui.ItemRow
+import vn.songtv.app.ui.Nav
+import vn.songtv.app.ui.Screen
+
+@Composable
+fun HomeScreen() = Browse("home", { p -> Media.section(AioSection.HOME, p) }, progressRowTitle = "Tiếp tục xem")
+
+@Composable
+fun MoviesScreen() = Browse("movies", { p -> Media.section(AioSection.MOVIES, p) })
+
+@Composable
+fun SeriesScreen() = Browse("series", { p -> Media.section(AioSection.SERIES, p) })
+
+@Composable
+fun AnimeScreen() = Browse("anime", { p -> Media.section(AioSection.ANIME, p) })
+
+/** Truyền hình: YouTube live streams + the viewer's IPTV playlist, grouped by category. */
+@Composable
+fun TvScreen() = Browse("live", { p -> Media.section(AioSection.LIVE_TV, p) }, empty = "Chưa có kênh. Thêm danh sách kênh IPTV ở mục \"Danh sách kênh\".")
+
+/** YouTube area home (videos); music and subscriptions are the next tabs. */
+@Composable
+fun YouTubeScreen() = Browse("youtube", { p -> Media.section(AioSection.YOUTUBE, p) }, progressRowTitle = "Tiếp tục xem", hero = false)
+
+@Composable
+fun MusicScreen() = Browse("music", { p -> Media.section(AioSection.MUSIC, p) }, empty = "Tìm và nghe một bài hát để bắt đầu", hero = false)
+
+@Composable
+fun SubsScreen() {
+    val channels by Library.channels.collectAsState()
+    if (channels.isEmpty()) {
+        Message("Chưa theo dõi kênh nào", "Giữ nút OK trên một video hoặc vào trang kênh để theo dõi.")
+        return
+    }
+    var feed by remember { mutableStateOf<List<vn.aio.core.model.Item>?>(null) }
+    LaunchedEffect(channels) { feed = runCatching { Media.section(AioSection.SUBSCRIPTIONS).firstOrNull()?.items ?: emptyList() }.getOrDefault(emptyList()) }
+    Column(Modifier.fillMaxSize()) {
+        ScreenTitle("Kênh đăng ký", "${channels.size} kênh • lưu trên TV này")
+        ItemRow(DataRow("", channels), onOpen = { it, _, _ -> Nav.open(it) }, onLong = { Nav.menuFor.value = it })
+        val f = feed
+        if (f == null) Loading(Modifier.fillMaxWidth().height(200.dp))
+        else Grid(f)
+    }
+}
+
+@Composable
+fun Grid(items: List<vn.aio.core.model.Item>, columns: Int = 4) {
+    LazyVerticalGrid(
+        GridCells.Fixed(columns),
+        contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 8.dp, bottom = 120.dp),
+        horizontalArrangement = Arrangement.spacedBy(24.dp),
+        verticalArrangement = Arrangement.spacedBy(28.dp),
+    ) {
+        itemsIndexed(items, key = { i, it -> "${it.url}#$i" }) { i, it ->
+            AnyCard(it, { Nav.open(it, items, i) }, { Nav.menuFor.value = it })
+        }
+    }
+}
+
+@Composable
+fun LibraryScreen() {
+    val history by Library.history.collectAsState()
+    val fav by Library.favorites.collectAsState()
+    val wl by Library.watchlist.collectAsState()
+    val pls by Library.playlists.collectAsState()
+    val ch by Library.channels.collectAsState()
+    val rows = buildList {
+        if (wl.isNotEmpty()) add(DataRow("Danh sách của tôi", wl))
+        if (fav.isNotEmpty()) add(DataRow("Đã thích", fav))
+        history.filter { it.kind == Kind.SONG }.takeIf { it.isNotEmpty() }?.let { add(DataRow("Nhạc đã nghe", it.take(40))) }
+        history.filter { it.kind == Kind.VIDEO }.takeIf { it.isNotEmpty() }?.let { add(DataRow("Video đã xem", it.take(40))) }
+        if (pls.isNotEmpty()) add(DataRow("Playlist & album đã lưu", pls))
+        if (ch.isNotEmpty()) add(DataRow("Kênh & nghệ sĩ", ch))
+    }
+    // P8: the viewer's own media (Jellyfin, Navidrome/Subsonic, files on this TV).
+    var personal by remember { mutableStateOf<List<DataRow>>(emptyList()) }
+    LaunchedEffect(Unit) { personal = runCatching { Media.section(AioSection.PERSONAL) }.getOrDefault(emptyList()) }
+    val all = rows + personal.map { it.copy(title = "Thư viện cá nhân • " + it.title) }
+    if (all.isEmpty()) { Message("Thư viện trống", "Video, bài hát bạn xem và thích sẽ hiện ở đây. Thêm Jellyfin, Navidrome hoặc video trên TV ở Cài đặt → Tài khoản & nguồn.", "Tài khoản & nguồn" to { Nav.go(Screen.Accounts) }); return }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 120.dp)) {
+        item { ScreenTitle("Thư viện") }
+        items(all, key = { it.title }) { r ->
+            ItemRow(r, onOpen = { it, list, i -> Nav.open(it, list, i, playAll = r.title == "Đã thích") }, onLong = { Nav.menuFor.value = it })
+        }
+    }
+}
+
+@UnstableApi
+@Composable
+fun SettingsScreen() {
+    val v by Prefs.version.collectAsState()
+    @Suppress("UNUSED_EXPRESSION") v
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 80.dp)) {
+        item { ScreenTitle("Cài đặt") }
+        item { Section("Video") }
+        item {
+            val opts = listOf(480, 720, 1080, 1440, 2160)
+            Setting("Chất lượng tối đa", "${Prefs.maxHeight}p" + if (Prefs.maxHeight >= 2160) " (4K)" else "") {
+                Prefs.maxHeight = opts[(opts.indexOf(Prefs.maxHeight) + 1) % opts.size]
+            }
+        }
+        item { Setting("Tự khớp tần số quét (AFR)", onOff(Prefs.afr), "Đổi tần số màn hình theo video (24/25/30/50/60) cho chuyển động mượt nhất, hợp với Smooth Motion/MEMC của TV.") { Prefs.afr = !Prefs.afr } }
+        item { Setting("Tự phát video tiếp theo", onOff(Prefs.autoplay)) { Prefs.autoplay = !Prefs.autoplay } }
+        item { Setting("Phát tiếp khi thoát app", onOff(Prefs.backgroundVideo), "Video vẫn phát tiếng khi bạn ra màn hình chính.") { Prefs.backgroundVideo = !Prefs.backgroundVideo } }
+        item {
+            val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
+            Setting("Tốc độ phát", "${Prefs.speed}x") { PlayerManager.setSpeed(speeds[(speeds.indexOf(Prefs.speed) + 1) % speeds.size]) }
+        }
+        item { Section("Cập nhật") }
+        item {
+            val act = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+            val avail by vn.songtv.app.data.Updater.available.collectAsState()
+            val prog by vn.songtv.app.data.Updater.progress.collectAsState()
+            val st by vn.songtv.app.data.Updater.status.collectAsState()
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            Setting("Cập nhật ứng dụng",
+                when { prog != null -> "Đang tải ${((prog ?: 0f) * 100).toInt()}%"; avail != null -> "Có bản ${avail!!.versionName}"; else -> "Bản ${BuildConfig.VERSION_NAME}" },
+                st ?: (avail?.notes?.ifBlank { null } ?: "Tải bản mới từ GitHub (hungphamthai-art/aiotv). Chỉ cài khi chữ ký trùng khoá của AIO TV.")) {
+                scope.launch {
+                    val r = avail ?: vn.songtv.app.data.Updater.check(force = true)
+                    if (r == null) { if (vn.songtv.app.data.Updater.status.value == null) Nav.toast.value = "Bạn đang dùng bản mới nhất" }
+                    else if (act != null) vn.songtv.app.data.Updater.install(act, r)
+                }
+            }
+        }
+        item { Section("Phim & Series") }
+        item { Setting("Trailer động ở ảnh nền", onOff(Prefs.heroTrailer), "Dừng trên một phim 2,5 giây thì trailer tự phát (tắt tiếng) như Netflix. Tắt ở chế độ Mượt nhất.") { Prefs.heroTrailer = !Prefs.heroTrailer } }
+        item { Section("Phụ đề & âm thanh") }
+        item {
+            val langs = listOf("vi", "en", "off", "ko", "zh", "ja", "th", "fr", "es")
+            val cur = Prefs.subLang.ifBlank { "vi" }
+            Setting("Ngôn ngữ phụ đề tự chọn", if (cur == "off") "Tắt" else vn.songtv.app.player.Lang.name(cur),
+                "Khi mở phim, app tự bật phụ đề ngôn ngữ này (nhớ theo lựa chọn gần nhất của bạn).") {
+                Prefs.subLang = langs[(langs.indexOf(cur) + 1) % langs.size]
+            }
+        }
+        item {
+            val names = listOf("Nhỏ", "Vừa", "Lớn", "Rất lớn")
+            Setting("Cỡ chữ phụ đề", names[Prefs.subSize.coerceIn(0, 3)]) { Prefs.subSize = (Prefs.subSize + 1) % 4 }
+        }
+        item { Setting("Nền phụ đề", if (Prefs.subBg) "Nền tối" else "Viền bóng") { Prefs.subBg = !Prefs.subBg } }
+        item {
+            val langs = listOf("", "vi", "en", "ja", "ko", "zh")
+            Setting("Âm thanh ưu tiên", if (Prefs.audioLang.isBlank()) "Bản gốc" else vn.songtv.app.player.Lang.name(Prefs.audioLang),
+                "Với phim có nhiều bản lồng tiếng / thuyết minh.") {
+                Prefs.audioLang = langs[(langs.indexOf(Prefs.audioLang).coerceAtLeast(0) + 1) % langs.size]
+            }
+        }
+        item { Section("Bỏ qua đoạn tài trợ (SponsorBlock)") }
+        item {
+            val names = listOf("Tắt", "Hiện nút để tự bấm bỏ qua", "Tự động bỏ qua")
+            Setting("Chế độ", names[Prefs.sponsorMode], "Mặc định không tự tua để không bị mất đoạn nào. Khi có đoạn tài trợ, nhấn OK để bỏ qua.") {
+                Prefs.sponsorMode = (Prefs.sponsorMode + 1) % 3
+            }
+        }
+        item { Section("Âm nhạc") }
+        item { Setting("Lời bài hát", onOff(Prefs.lyricsOn)) { Prefs.lyricsOn = !Prefs.lyricsOn } }
+        item { Section("Khác") }
+        item {
+            val cs = listOf("VN", "US", "KR", "JP", "GB")
+            Setting("Quốc gia nội dung", Prefs.country, "Đổi nội dung thịnh hành. Khởi động lại app để áp dụng.") {
+                Prefs.country = cs[(cs.indexOf(Prefs.country) + 1) % cs.size]
+            }
+        }
+        item {
+            val names = listOf("Tự động", "Đẹp nhất", "Cân bằng", "Mượt nhất")
+            val eff = vn.songtv.app.App.instance.effectivePerfMode()
+            Setting("Chế độ hiệu năng", names[Prefs.perfMode] + if (Prefs.perfMode == 0) " (${names[eff]})" else "",
+                "Mượt nhất: tắt hiệu ứng chuyển, ảnh nền nhẹ hơn. Đẹp nhất: ảnh nền Full HD, chuyển cảnh mềm.") {
+                Prefs.perfMode = (Prefs.perfMode + 1) % 4
+                vn.aio.core.designsystem.Motion.level = vn.songtv.app.App.instance.effectivePerfMode()
+            }
+        }
+        item { Setting("Tài khoản & nguồn nội dung", "", "Stremio, Jellyfin, Navidrome/Subsonic, video trên TV/USB, IPTV.") { Nav.go(Screen.Accounts) } }
+        item { Setting("Chẩn đoán & hiệu năng", "", "Số đo khung hình thật (JankStats), màn hình, bộ giải mã của TV này.") { Nav.go(Screen.Diagnostics) } }
+        item { Setting("Xoá lịch sử xem", "") { Library.clearHistory(); Cache.clear(); Nav.toast.value = "Đã xoá lịch sử" } }
+        item { Section("Giấy phép mã nguồn mở") }
+        item {
+            Text(
+                LICENSES.joinToString("\n") { (n, l) -> "$n — $l" } +
+                    "\n\nAIO TV phát hành theo GPL-3.0 vì dùng NewPipe Extractor. Mã nguồn đi kèm bản phát hành.",
+                style = MaterialTheme.typography.bodySmall, color = C.Text2,
+                modifier = Modifier.padding(horizontal = 48.dp).focusable(),
+            )
+        }
+        item {
+            Text("AIO TV ${BuildConfig.VERSION_NAME} • Không quảng cáo • Không thu thập dữ liệu • Dùng NewPipe Extractor (GPL-3.0)",
+                style = MaterialTheme.typography.bodySmall, color = C.Text3, modifier = Modifier.padding(48.dp))
+        }
+    }
+}
+
+private fun onOff(b: Boolean) = if (b) "Bật" else "Tắt"
+
+@Composable
+private fun Section(t: String) {
+    Text(t.uppercase(), style = MaterialTheme.typography.labelMedium, color = C.Cyan,
+        modifier = Modifier.padding(start = 48.dp, top = 24.dp, bottom = 8.dp))
+}
+
+private val LICENSES = listOf(
+    "NewPipe Extractor, PoToken (NewPipe)" to "GPL-3.0",
+    "nanojson" to "Apache-2.0",
+    "Mozilla Rhino" to "MPL-2.0",
+    "jsoup" to "MIT",
+    "Protocol Buffers (lite)" to "BSD-3-Clause",
+    "AndroidX: Compose, TV Material, Media3/ExoPlayer, Core, Activity, Lifecycle, WebKit, Metrics, ProfileInstaller" to "Apache-2.0",
+    "OkHttp, LeakCanary (debug)" to "Apache-2.0",
+    "Coil" to "Apache-2.0",
+    "Kotlin, kotlinx.coroutines" to "Apache-2.0",
+    "RxJava, RxAndroid" to "Apache-2.0",
+    "Inter, Inter Display (phông chữ)" to "SIL OFL-1.1",
+    "Dữ liệu phim: Cinemeta (Stremio)" to "dịch vụ công khai, chỉ metadata",
+    "Lời bài hát: LRCLib" to "dịch vụ công khai",
+    "Bỏ qua quảng cáo trong video: SponsorBlock" to "dữ liệu CC BY-NC-SA 4.0",
+)
+
+@Composable
+private fun Setting(title: String, value: String, desc: String? = null, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.padding(horizontal = 40.dp, vertical = 3.dp).width(820.dp),
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = C.Surface, contentColor = C.Text,
+            focusedContainerColor = Color.White, focusedContentColor = Color.Black,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.01f),
+    ) {
+        Row(Modifier.padding(horizontal = 22.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                if (desc != null) Text(desc, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp).then(Modifier), color = androidx.tv.material3.LocalContentColor.current.copy(alpha = 0.7f))
+            }
+            if (value.isNotEmpty()) Text(value, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 16.dp))
+        }
+    }
+}
+
+
+/** P0 diagnostics: real measurements only, read directly on the TV. */
+@UnstableApi
+@Composable
+fun DiagnosticsScreen() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val act = ctx as? android.app.Activity
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1000); tick++ } }
+    val st = remember(tick) { vn.songtv.app.perf.Perf.snapshot() }
+    val profile by androidx.compose.runtime.produceState("đang kiểm tra") {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val r = androidx.profileinstaller.ProfileVerifier.getCompilationStatusAsync().get()
+                when {
+                    r.isCompiledWithProfile -> "đã biên dịch (chạy mượt nhất)"
+                    r.hasProfileEnqueuedForCompilation() -> "đã cài, chờ TV biên dịch lúc rảnh (thường trong 1 ngày)"
+                    else -> "chưa có (mã ${r.profileInstallResultCode})"
+                }
+            }.getOrDefault("không đọc được")
+        }
+    }
+    val lines = remember(tick) {
+        listOf(
+            "Thiết bị" to vn.songtv.app.perf.Perf.deviceInfo(ctx),
+            "Màn hình" to (act?.window?.let { vn.songtv.app.perf.Perf.displayInfo(it) } ?: "—"),
+            "Giải mã video" to vn.songtv.app.player.Resolver.capabilitySummary(),
+            "Khung hình đã đo" to "${st.frames} khung, giật ${"%.1f".format(st.jankPercent)}%",
+            "Thời gian vẽ (UI thread)" to "P50 ${"%.1f".format(st.p50Ms)} ms • P95 ${"%.1f".format(st.p95Ms)} ms • P99 ${"%.1f".format(st.p99Ms)} ms",
+            "Biên dịch trước (baseline profile)" to profile,
+            "Bộ nhớ app (Java heap)" to "${"%.0f".format(vn.songtv.app.perf.Perf.appMemoryMb())} MB",
+            "Luồng đang phát" to PlayerManager.qualityLabel.value.ifBlank { "—" },
+            "Lỗi khi khởi động" to vn.songtv.app.CrashLog.startupErrors.joinToString("\n").ifBlank { "Không có" },
+            "Dữ liệu thư viện" to (Library.migration?.let { m ->
+                "schema v${m.to}" + (if (m.applied.isNotEmpty()) " • đã nâng cấp: ${m.applied.joinToString("; ")}" else "") +
+                    (m.error?.let { " • LỖI, đã khôi phục bản cũ: ${it.message}" } ?: "")
+            } ?: "đang tải"),
+            "Nguồn nội dung" to Media.all().joinToString("\n") { p ->
+                val err = Media.lastErrors.value[p.id]
+                "${p.name}: " + (err?.let { "lỗi lần tải gần nhất – ${it.message}" } ?: "hoạt động")
+            },
+        )
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 80.dp)) {
+        item { ScreenTitle("Chẩn đoán & hiệu năng", "Số đo cập nhật mỗi giây, từ khung hình thật của TV này") }
+        lines.forEach { (k, v) ->
+            item {
+                Column(Modifier.padding(horizontal = 48.dp, vertical = 8.dp).width(820.dp)) {
+                    Text(k, style = MaterialTheme.typography.labelMedium, color = C.Cyan)
+                    Text(v, style = MaterialTheme.typography.bodyLarge, color = C.Text)
+                }
+            }
+        }
+        item { Setting("Đặt lại số đo", "", "Bấm trước khi bắt đầu một bài đo (ví dụ cuộn Trang chủ 30 giây).") { vn.songtv.app.perf.Perf.reset(); tick++ } }
+    }
+}

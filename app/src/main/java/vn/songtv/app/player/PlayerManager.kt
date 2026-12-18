@@ -1,0 +1,574 @@
+package vn.songtv.app.player
+
+import vn.songtv.app.App
+import vn.aio.core.designsystem.*
+import vn.aio.provider.youtube.YouTubeApi
+import vn.aio.provider.youtube.from
+import vn.aio.provider.youtube.bestImage
+import android.content.Context
+import android.net.Uri
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import org.schabi.newpipe.extractor.stream.StreamInfo
+import vn.aio.core.model.Item
+import vn.aio.core.model.Kind
+import vn.aio.core.data.Library
+import vn.songtv.app.data.Prefs
+import vn.aio.core.data.Media
+import vn.aio.core.provider.Section
+import vn.aio.core.provider.SearchScope
+
+@UnstableApi
+object PlayerManager {
+    lateinit var exo: ExoPlayer
+        private set
+
+    /** Player given to the media session (notification, remote media keys). */
+    lateinit var player: Player
+        private set
+
+    val scope = MainScope()
+    private var loadJob: Job? = null
+    private var radioJob: Job? = null
+
+    val queue = MutableStateFlow<List<Item>>(emptyList())
+    val index = MutableStateFlow(-1)
+    val current = MutableStateFlow<Item?>(null)
+    val info = MutableStateFlow<StreamInfo?>(null)
+    val audioOnly = MutableStateFlow(false)
+    val loading = MutableStateFlow(false)
+    val error = MutableStateFlow<String?>(null)
+    val isPlaying = MutableStateFlow(false)
+    val qualityLabel = MutableStateFlow("")
+    val repeat = MutableStateFlow(0) // 0 off, 1 all, 2 one
+    val segments = MutableStateFlow<List<YouTubeApi.Segment>>(emptyList())
+    val activeSegment = MutableStateFlow<YouTubeApi.Segment?>(null)
+    val skippedToast = MutableStateFlow<String?>(null)
+
+    // ---------- P4 universal player ----------
+    /** Chosen direct sources (Stremio add-on, Jellyfin, IPTV…) per item key. */
+    private val direct = HashMap<String, vn.aio.core.model.StreamOption>()
+    /** 0 = fit, 1 = zoom (fill, crop), 2 = stretch. */
+    val resizeMode = MutableStateFlow(0)
+    /** Wall-clock ms when playback pauses (sleep timer), null = off. */
+    val sleepAt = MutableStateFlow<Long?>(null)
+    private var sleepJob: kotlinx.coroutines.Job? = null
+
+    private var audioApplied = false
+    /** Remembered audio language (chosen in the subtitles & audio panel) is applied once per video. */
+    private fun applyAudioPreference() {
+        if (audioApplied) return
+        val want = Prefs.audioLang.ifBlank { return }
+        val list = tracks(C.TRACK_TYPE_AUDIO)
+        if (list.size < 2) return
+        audioApplied = true
+        val pick = list.firstOrNull { t ->
+            Lang.code(exo.currentTracks.groups.getOrNull(t.group)?.getTrackFormat(t.track)?.language) == want
+        } ?: return
+        if (selectedTrack(C.TRACK_TYPE_AUDIO) != pick) selectTrack(C.TRACK_TYPE_AUDIO, pick)
+    }
+
+    /** Streams found for each item (from the source picker), so the source can be changed while watching. */
+    val streamsFor = HashMap<String, List<vn.aio.core.model.StreamOption>>()
+    fun currentStream(): vn.aio.core.model.StreamOption? = current.value?.let { direct[it.key] }
+
+    /** Switches to another source of the same item and continues at the same position. */
+    fun switchStream(s: vn.aio.core.model.StreamOption) {
+        val item = current.value ?: return
+        val pos = if (isReady) exo.currentPosition.coerceAtLeast(1) else 1
+        direct[item.key] = s
+        load(resumeAt = pos)
+    }
+
+    /** Plays [item] from a direct [stream] picked by the viewer. */
+    fun playStream(item: Item, stream: vn.aio.core.model.StreamOption) {
+        direct[item.key] = stream
+        play(listOf(item), 0, audio = false)
+    }
+
+    fun setSleep(minutes: Int) {
+        sleepJob?.cancel()
+        if (minutes <= 0) { sleepAt.value = null; return }
+        val at = System.currentTimeMillis() + minutes * 60_000L
+        sleepAt.value = at
+        sleepJob = scope.launch {
+            kotlinx.coroutines.delay(minutes * 60_000L)
+            if (isReady) exo.pause()
+            sleepAt.value = null
+            skippedToast.value = "Đã tạm dừng theo hẹn giờ"
+        }
+    }
+
+    /** Tracks of the current media: label + (group index, track index); [supported] = this TV can decode/pass it through. */
+    data class TrackChoice(val label: String, val group: Int, val track: Int, val supported: Boolean = true)
+
+    fun tracks(type: Int): List<TrackChoice> {
+        if (!isReady) return emptyList()
+        val out = ArrayList<TrackChoice>()
+        exo.currentTracks.groups.forEachIndexed { gi, g ->
+            if (g.type != type) return@forEachIndexed
+            for (ti in 0 until g.length) {
+                val f = g.getTrackFormat(ti)
+                val ok = g.isTrackSupported(ti)
+                // Text tracks this TV can't render are useless; audio/video ones are listed (marked) so the viewer sees them.
+                if (!ok && type == C.TRACK_TYPE_TEXT) continue
+                out += TrackChoice(Formats.label(f, type).ifBlank { "Rãnh ${out.size + 1}" }, gi, ti, ok)
+            }
+        }
+        return out
+    }
+
+    fun selectedTrack(type: Int): TrackChoice? {
+        if (!isReady) return null
+        exo.currentTracks.groups.forEachIndexed { gi, g ->
+            if (g.type == type) for (ti in 0 until g.length) if (g.isTrackSelected(ti)) return tracks(type).firstOrNull { it.group == gi && it.track == ti }
+        }
+        return null
+    }
+
+    /** Back to automatic choice for a type (video: best the TV supports). */
+    fun autoTrack(type: Int) {
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().clearOverridesOfType(type).setTrackTypeDisabled(type, false).build()
+    }
+
+    /** "Thông tin nguồn phát" overlay on/off (stays on until turned off). */
+    val showStats = MutableStateFlow(false)
+
+    // Decoder names for the "Thông tin kỹ thuật" overlay.
+    @Volatile var videoDecoder: String? = null
+    @Volatile var audioDecoder: String? = null
+
+    /** Selects a track; null = turn the type off (subtitles). */
+    fun selectTrack(type: Int, choice: TrackChoice?) {
+        val p = exo.trackSelectionParameters.buildUpon()
+        if (choice == null) p.setTrackTypeDisabled(type, true)
+        else {
+            val g = exo.currentTracks.groups.getOrNull(choice.group) ?: return
+            p.setTrackTypeDisabled(type, false).setOverrideForType(androidx.media3.common.TrackSelectionOverride(g.mediaTrackGroup, choice.track))
+        }
+        exo.trackSelectionParameters = p.build()
+    }
+
+    private var retried = false
+
+    /** False if the player failed to initialise (the rest of the app still opens). */
+    val isReady get() = ::exo.isInitialized
+    private val skippedOnce = HashSet<YouTubeApi.Segment>()
+
+    /** Related videos of the current stream, mapped to the app model (keeps NewPipe types out of the UI). */
+    fun related(si: org.schabi.newpipe.extractor.stream.StreamInfo?): List<Item> =
+        si?.relatedItems?.mapNotNull { Item.from(it) }?.filter { it.isStream } ?: emptyList()
+
+    fun init(ctx: Context) {
+        Resolver.initDisplay(ctx)
+        // Legacy text decoding on: a raw subtitle track (e.g. VTT side-loaded by some source) must
+        // never stop playback with ERROR_CODE_FAILED_RUNTIME_CHECK.
+        val renderers = object : DefaultRenderersFactory(ctx) {
+            override fun buildTextRenderers(
+                context: android.content.Context, output: androidx.media3.exoplayer.text.TextOutput,
+                outputLooper: android.os.Looper, extensionRendererMode: Int, out: java.util.ArrayList<androidx.media3.exoplayer.Renderer>,
+            ) {
+                super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
+                out.forEach { (it as? androidx.media3.exoplayer.text.TextRenderer)?.experimentalSetLegacyDecodingEnabled(true) }
+            }
+        }.setEnableDecoderFallback(true)
+        exo = ExoPlayer.Builder(ctx, renderers)
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(20_000, 60_000, 1_000, 2_500)
+                    .build()
+            )
+            .setSeekBackIncrementMs(10_000)
+            .setSeekForwardIncrementMs(10_000)
+            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
+            .build()
+        exo.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onVideoDecoderInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) { videoDecoder = decoderName }
+            override fun onAudioDecoderInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) { audioDecoder = decoderName }
+        })
+        exo.addListener(object : Player.Listener {
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                // Subtitles: tell the engine which tracks are inside the stream (once per media item).
+                if (tracks.isEmpty) return // stop()/clear: no media yet, don't let the engine decide on nothing
+                val text = tracks(C.TRACK_TYPE_TEXT)
+                Subs.onTracks(text) { t -> exo.currentTracks.groups.getOrNull(t.group)?.getTrackFormat(t.track)?.language ?: "und" }
+                applyAudioPreference()
+            }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED) onEnded()
+                if (state == Player.STATE_READY) loading.value = false
+                if (state == Player.STATE_BUFFERING) loading.value = true
+            }
+
+            override fun onIsPlayingChanged(playing: Boolean) { isPlaying.value = playing }
+
+            override fun onPlayerError(e: PlaybackException) { handleError(e) }
+        })
+
+        player = object : ForwardingPlayer(exo) {
+            override fun getAvailableCommands(): Player.Commands = super.getAvailableCommands()
+                .buildUpon()
+                .add(Player.COMMAND_SEEK_TO_NEXT).add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS).add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .build()
+
+            override fun isCommandAvailable(command: Int) =
+                availableCommands.contains(command)
+
+            override fun hasNextMediaItem() = index.value < queue.value.size - 1
+            override fun hasPreviousMediaItem() = index.value > 0
+            override fun seekToNext() = next()
+            override fun seekToNextMediaItem() = next()
+            override fun seekToPrevious() = previous()
+            override fun seekToPreviousMediaItem() = previous()
+        }
+
+        // SponsorBlock check runs only while something is playing (P0: no idle 400 ms loop).
+        scope.launch {
+            isPlaying.collectLatest { playing ->
+                if (!playing) saveProgress()
+                var n = 0
+                while (playing) {
+                    checkSegments()
+                    delay(400)
+                    if (++n % 25 == 0) saveProgress() // every ~10 s
+                }
+            }
+        }
+    }
+
+    // ---------------- queue control ----------------
+
+    /** Play [items] starting at [start]. Songs play audio-only; a single song starts a radio. */
+    fun play(items: List<Item>, start: Int = 0, audio: Boolean? = null, radio: Boolean = false) {
+        if (items.isEmpty()) return
+        val first = items[start.coerceIn(items.indices)]
+        audioOnly.value = audio ?: (first.kind == Kind.SONG)
+        queue.value = items
+        index.value = start.coerceIn(items.indices)
+        load()
+        radioJob?.cancel()
+        // YouTube Music radio only makes sense for YouTube songs (not radio stations, Jellyfin, files…).
+        if (isYouTube(first.url) && (radio || (items.size == 1 && first.kind == Kind.SONG))) startRadio(first)
+    }
+
+    fun isYouTube(url: String) = url.contains("youtube.com/") || url.contains("youtu.be/")
+
+    fun playOne(item: Item, audio: Boolean? = null) = play(listOf(item), 0, audio)
+
+    fun playShuffled(items: List<Item>) = play(items.shuffled(), 0)
+
+    private fun startRadio(seed: Item) {
+        radioJob = scope.launch {
+            val more = runCatching { YouTubeApi.mix(seed) }.getOrDefault(emptyList())
+            val have = queue.value.map { it.key }.toHashSet()
+            val add = more.filter { it.key !in have }
+            if (add.isNotEmpty()) queue.value = queue.value + add
+        }
+    }
+
+    fun playNext(item: Item) {
+        val q = queue.value.toMutableList()
+        if (q.isEmpty()) { playOne(item); return }
+        q.add(index.value + 1, item); queue.value = q
+    }
+
+    fun addToQueue(item: Item) {
+        if (queue.value.isEmpty()) { playOne(item); return }
+        queue.value = queue.value + item
+    }
+
+    fun skipTo(i: Int) {
+        if (i !in queue.value.indices) return
+        index.value = i; load()
+    }
+
+    fun next() {
+        if (index.value < queue.value.size - 1) { index.value++; load() }
+        else if (repeat.value == 1 && queue.value.isNotEmpty()) { index.value = 0; load() }
+        else autoplayNext()
+    }
+
+    fun previous() {
+        if (exo.currentPosition > 5_000 || index.value <= 0) exo.seekTo(0)
+        else { index.value--; load() }
+    }
+
+    fun togglePlay() {
+        if (exo.playbackState == Player.STATE_ENDED) exo.seekTo(0)
+        if (exo.isPlaying) exo.pause() else exo.play()
+    }
+
+    fun shuffleQueue() {
+        val q = queue.value; val i = index.value
+        if (q.size < 3 || i < 0) return
+        queue.value = q.take(i + 1) + q.drop(i + 1).shuffled()
+    }
+
+    fun cycleRepeat() { repeat.value = (repeat.value + 1) % 3 }
+
+    fun setAudioOnly(on: Boolean) {
+        if (audioOnly.value == on) return
+        audioOnly.value = on
+        if (current.value != null) load(resumeAt = exo.currentPosition)
+    }
+
+    fun reloadQuality() {
+        if (current.value != null && !audioOnly.value) load(resumeAt = exo.currentPosition)
+    }
+
+    fun setSpeed(s: Float) {
+        Prefs.speed = s
+        exo.playbackParameters = PlaybackParameters(s)
+    }
+
+    fun stop() {
+        saveProgress()
+        loadJob?.cancel(); radioJob?.cancel()
+        exo.stop(); exo.clearMediaItems()
+        queue.value = emptyList(); index.value = -1; current.value = null; info.value = null
+        segments.value = emptyList(); activeSegment.value = null
+    }
+
+    fun skipActiveSegment() {
+        val s = activeSegment.value ?: return
+        exo.seekTo((s.end * 1000).toLong())
+        activeSegment.value = null
+        skippedOnce += s
+    }
+
+    // ---------------- loading ----------------
+
+    private fun load(resumeAt: Long = 0, fresh: Boolean = false) {
+        val item = queue.value.getOrNull(index.value) ?: return
+        if (current.value != null && current.value?.key != item.key) saveProgress()
+        val resumeFrom = if (resumeAt == 0L) Library.progress.value[item.key]?.takeIf { it.resumable }?.pos ?: 0L else resumeAt
+        loadJob?.cancel()
+        current.value = item
+        error.value = null
+        loading.value = true
+        segments.value = emptyList(); activeSegment.value = null; skippedOnce.clear()
+        if (resumeAt == 0L) exo.stop()
+        Subs.reset(); audioApplied = false
+        loadJob = scope.launch {
+            try {
+                val chosen = direct[item.key]
+                    ?: if (item.url.startsWith("iptv:")) vn.aio.core.model.StreamOption(item.url.removePrefix("iptv:"), item.title) else null
+                if (chosen != null) { playDirect(item, chosen, resumeFrom); return@launch }
+                // Not YouTube: ask the providers (radio, Jellyfin, Subsonic, files on this TV…).
+                if (!isYouTube(item.url)) {
+                    val s = vn.aio.core.data.Media.streams(item).firstOrNull { it.unsupported == null }
+                        ?: throw vn.aio.core.provider.AppError.Unavailable("Không có nguồn phát cho nội dung này.")
+                    direct[item.key] = s
+                    playDirect(item, s, resumeFrom); return@launch
+                }
+                val si = YouTubeApi.stream(item.url, fresh)
+                info.value = si
+                val full = item.copy(
+                    title = si.name ?: item.title,
+                    author = Item.cleanArtist(si.uploaderName ?: item.author),
+                    authorUrl = si.uploaderUrl ?: item.authorUrl,
+                    thumb = item.thumb ?: Item.bestImage(si.thumbnails, 480),
+                    duration = if (si.duration > 0) si.duration else item.duration,
+                )
+                current.value = full
+                val md = MediaItem.Builder()
+                    .setMediaId(full.url)
+                    .setMediaMetadata(
+                        MediaMetadata.Builder()
+                            .setTitle(full.title)
+                            .setArtist(full.author)
+                            .setArtworkUri(full.thumb?.let(Uri::parse))
+                            .build()
+                    ).build()
+                val choice = Resolver.build(si, audioOnly.value, Prefs.maxHeight, md)
+                Subs.setExternal(Resolver.youtubeSubtitles(si))
+                qualityLabel.value = choice.video?.let { v ->
+                    "${v.height}p${if (v.fps > 30) v.fps.toString() else ""} • ${(v.codec ?: "").substringBefore('.').uppercase()}"
+                } ?: if (audioOnly.value) "Chỉ âm thanh" else ""
+                // Start on the original audio language when several dubs exist.
+                choice.audio?.audioLocale?.language?.let { lang ->
+                    exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                        .setPreferredAudioLanguage(lang).build()
+                }
+                exo.setMediaSource(choice.source, resumeFrom)
+                exo.playbackParameters = PlaybackParameters(Prefs.speed)
+                exo.prepare()
+                exo.playWhenReady = true
+                retried = false
+                Library.addHistory(full)
+                full.videoId?.let { id ->
+                    if (Prefs.sponsorMode > 0 && full.kind == Kind.VIDEO) {
+                        segments.value = runCatching { YouTubeApi.sponsorSegments(id) }.getOrDefault(emptyList())
+                    }
+                }
+                prefetchNext()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                loading.value = false
+                error.value = Errors.describe(e)
+            }
+        }
+    }
+
+    /**
+     * Universal path (P4): any direct URL — IPTV channel, Stremio add-on stream, Jellyfin/Subsonic
+     * file — with the provider's request headers and external subtitles. No extractor involved.
+     */
+    private fun playDirect(item: Item, s: vn.aio.core.model.StreamOption, resumeFrom: Long = 0) {
+        val url = s.url
+        info.value = null
+
+        // External subtitles (the stream's own + subtitle add-ons such as OpenSubtitles) are handled
+        // by the Subs engine: fetched in the background, downloaded only when chosen, time-shiftable.
+        scope.launch {
+            val extra = if (item.isTitle) runCatching { vn.aio.core.data.Media.subtitles(item) }.getOrDefault(emptyList()) else emptyList()
+            if (current.value?.key == item.key) Subs.setExternal((s.subtitles + extra).distinctBy { it.url })
+        }
+        val md = MediaItem.Builder()
+            .setUri(url)
+            .setMediaId(item.url)
+            .apply {
+                when {
+                    url.contains(".m3u8", true) -> setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
+                    url.contains(".mpd", true) -> setMimeType(androidx.media3.common.MimeTypes.APPLICATION_MPD)
+                }
+                if (item.isLive) setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setTargetOffsetMs(8_000).build())
+            }
+            .setMediaMetadata(MediaMetadata.Builder().setTitle(item.title).setArtist(item.author)
+                .setArtworkUri(item.thumb?.let(Uri::parse)).build())
+            .build()
+        qualityLabel.value = if (item.isLive) "Trực tiếp" else s.title.lineSequence().firstOrNull()?.take(40) ?: ""
+        val http = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+            .setUserAgent(s.headers["User-Agent"] ?: "AIO-TV")
+            .setAllowCrossProtocolRedirects(true)
+            .setDefaultRequestProperties(s.headers - "User-Agent")
+        val factory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(androidx.media3.datasource.DefaultDataSource.Factory(App.instance, http))
+        exo.setMediaSource(factory.createMediaSource(md), resumeFrom)
+        exo.playbackParameters = PlaybackParameters(if (item.isLive) 1f else Prefs.speed)
+        exo.prepare()
+        exo.playWhenReady = true
+        retried = false
+        Library.addHistory(item)
+    }
+
+    /** Saves where the viewer is, for resume and "Tiếp tục xem" (not for live streams). */
+    fun saveProgress() {
+        val item = current.value ?: return
+        if (!isReady || item.isLive) return
+        val dur = exo.duration.takeIf { it > 0 } ?: return
+        Library.saveProgress(item.key, exo.currentPosition, dur)
+    }
+
+    private fun prefetchNext() {
+        val n = queue.value.getOrNull(index.value + 1) ?: return
+        if (!isYouTube(n.url)) return
+        scope.launch { runCatching { YouTubeApi.stream(n.url) } }
+    }
+
+    private fun handleError(e: PlaybackException) {
+        val cause = e.cause
+        if (!retried && (cause is HttpDataSource.InvalidResponseCodeException ||
+                e.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW)
+        ) {
+            retried = true
+            load(resumeAt = exo.currentPosition.coerceAtLeast(0), fresh = true)
+            return
+        }
+        error.value = Errors.describe(e)
+        loading.value = false
+    }
+
+    /** Episodes of the series being watched (P7): when one ends, the next starts from the same add-ons. */
+    private var episodes: List<Item> = emptyList()
+    fun setEpisodes(list: List<Item>) { episodes = list }
+
+    private fun onEnded() {
+        if (repeat.value == 2) { exo.seekTo(0); exo.play(); return }
+        val cur = current.value
+        val i = if (cur == null) -1 else episodes.indexOfFirst { it.key == cur.key }
+        if (i >= 0 && i + 1 < episodes.size && Prefs.autoplay) {
+            val nextEp = episodes[i + 1]
+            skippedToast.value = "Tập tiếp theo: ${nextEp.title}"
+            scope.launch {
+                // Like Stremio's binge group: stay on the add-on used for this episode.
+                val src = currentStream()?.source
+                val all = runCatching { vn.aio.core.data.Media.streams(nextEp) }.getOrDefault(emptyList())
+                    .filter { it.unsupported == null && !isYouTube(it.url) }
+                val s = all.firstOrNull { it.source == src } ?: all.firstOrNull()
+                if (s != null) playStream(nextEp, s) else skippedToast.value = "Không tìm thấy nguồn cho tập tiếp theo"
+            }
+            return
+        }
+        next()
+    }
+
+    private fun autoplayNext() {
+        if (!Prefs.autoplay) return
+        val cur = current.value ?: return
+        if (!isYouTube(cur.url)) return
+        scope.launch {
+            val recent = Library.history.value.take(60).map { it.key }.toHashSet()
+            val candidates = if (cur.kind == Kind.SONG) {
+                runCatching { YouTubeApi.mix(cur) }.getOrDefault(emptyList())
+            } else {
+                info.value?.relatedItems?.mapNotNull { Item.from(it) }?.filter { it.isStream && !it.isLive }
+                    ?: emptyList()
+            }
+            val pick = candidates.filter { it.key !in recent }.ifEmpty { candidates.drop(1) }
+            if (pick.isEmpty()) return@launch
+            val add = if (cur.kind == Kind.SONG) pick.take(20) else pick.take(1)
+            queue.value = queue.value + add
+            index.value++
+            load()
+        }
+    }
+
+    private fun checkSegments() {
+        val segs = segments.value
+        if (segs.isEmpty() || !exo.isPlaying) { if (segs.isEmpty()) activeSegment.value = null; return }
+        val pos = exo.currentPosition / 1000.0
+        val seg = segs.firstOrNull { pos >= it.start && pos < it.end - 0.5 }
+        if (seg == null) { activeSegment.value = null; return }
+        if (Prefs.sponsorMode == 2 && seg !in skippedOnce) {
+            skippedOnce += seg
+            exo.seekTo((seg.end * 1000).toLong())
+            skippedToast.value = "Đã bỏ qua: ${categoryName(seg.category)}"
+        } else if (Prefs.sponsorMode == 1 && seg !in skippedOnce) {
+            activeSegment.value = seg
+        }
+    }
+
+    fun categoryName(c: String) = when (c) {
+        "sponsor" -> "đoạn tài trợ"
+        "selfpromo" -> "đoạn tự quảng cáo"
+        "interaction" -> "nhắc đăng ký/like"
+        "music_offtopic" -> "đoạn không có nhạc"
+        else -> c
+    }
+}

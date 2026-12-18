@@ -1,0 +1,314 @@
+package vn.aio.provider.youtube
+
+import vn.aio.core.data.Library
+import vn.aio.core.model.ChannelData
+import vn.aio.core.model.Item
+import vn.aio.core.model.Kind
+import vn.aio.core.model.Paged
+import vn.aio.core.model.PlaylistData
+import vn.aio.core.model.Row
+
+import android.util.LruCache
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.schabi.newpipe.extractor.InfoItem
+import org.schabi.newpipe.extractor.Page
+import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.channel.ChannelInfo
+import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
+import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
+import org.schabi.newpipe.extractor.feed.FeedInfo
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
+import org.schabi.newpipe.extractor.search.SearchInfo
+import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory as Q
+import org.schabi.newpipe.extractor.stream.StreamInfo
+import java.net.URLEncoder
+
+/**
+ * YouTube / YouTube Music access through NewPipe Extractor (GPL-3.0). Used only by the YouTube
+ * providers and by the player; UI code reaches it through `Media`.
+ */
+object YouTubeApi {
+    private val yt get() = ServiceList.YouTube
+    private val streamCache = LruCache<String, Pair<Long, StreamInfo>>(40)
+
+    private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
+
+    // ---------- kiosks / home ----------
+    suspend fun kiosk(id: String, music: Boolean = false): List<Item> = io {
+        val ex = yt.kioskList.getExtractorById(id, null)
+        ex.fetchPage()
+        ex.initialPage.items.mapNotNull { Item.from(it, music) }
+    }
+
+    suspend fun videoHome(includeLive: Boolean = true): List<Row> = coroutineScope {
+        Library.ready.await()
+        val subs = async { runCatching { subscriptionFeed(20) }.getOrDefault(emptyList()) }
+        val specs = listOf(
+            "Thịnh hành âm nhạc" to "trending_music",
+            "Trò chơi" to "trending_gaming",
+            "Phim & chương trình" to "trending_movies_and_shows",
+            "Podcast" to "trending_podcasts_episodes",
+        ).let { if (includeLive) listOf("Đang phát trực tiếp" to "live") + it else it }
+        val kiosks = specs.map { (title, id) ->
+            async { Row(title, runCatching { kiosk(id) }.getOrDefault(emptyList())) }
+        }
+        val related = async {
+            val last = Library.history.value.firstOrNull { it.kind == Kind.VIDEO && !it.isLive }
+            if (last == null) null else runCatching {
+                Row("Vì bạn đã xem \"${last.title.take(40)}\"",
+                    stream(last.url).relatedItems.mapNotNull { Item.from(it) }.filter { it.isStream })
+            }.getOrNull()
+        }
+        val rows = mutableListOf<Row>()
+        subs.await().takeIf { it.isNotEmpty() }?.let { rows += Row("Mới từ kênh bạn theo dõi", it, id = "youtube:subscriptions", source = "youtube") }
+        related.await()?.takeIf { it.items.isNotEmpty() }?.let { rows += it }
+        Library.history.value.filter { it.kind == Kind.VIDEO }.take(20).takeIf { it.isNotEmpty() }
+            ?.let { rows += Row("Xem lại", it) }
+        rows += kiosks.awaitAll().filter { it.items.isNotEmpty() }
+        rows
+    }
+
+    // ---------- comments, description, chapters ----------
+
+    private fun toComment(c: org.schabi.newpipe.extractor.comments.CommentsInfoItem) = vn.aio.core.model.Comment(
+        author = c.uploaderName ?: "", avatar = Item.bestImage(c.uploaderAvatars, 88), text = htmlToText(c.commentText?.content() ?: ""),
+        likes = c.textualLikeCount?.takeIf { it.isNotBlank() } ?: if (c.likeCount > 0) c.likeCount.toString() else "",
+        date = c.textualUploadDate, pinned = c.isPinned, hearted = c.isHeartedByUploader, replies = c.replyCount.coerceAtLeast(0),
+    )
+
+    suspend fun comments(url: String): vn.aio.core.model.CommentPage = io {
+        val normalized = url.replace("music.youtube.com", "www.youtube.com")
+        val info = org.schabi.newpipe.extractor.comments.CommentsInfo.getInfo(yt, normalized)
+        fun page(items: List<org.schabi.newpipe.extractor.comments.CommentsInfoItem>, next: Page?): vn.aio.core.model.CommentPage =
+            vn.aio.core.model.CommentPage(items.map(::toComment), if (next == null || !Page.isValid(next)) null else ({
+                io { org.schabi.newpipe.extractor.comments.CommentsInfo.getMoreItems(yt, info, next).let { p -> page(p.items, p.nextPage) } }
+            }))
+        if (info.isCommentsDisabled) vn.aio.core.model.CommentPage(emptyList(), null) else page(info.relatedItems, info.nextPage)
+    }
+
+    /** Video description as plain text, and chapters (title, start second). */
+    fun about(si: StreamInfo): Pair<String, List<Pair<String, Int>>> =
+        htmlToText(si.description?.content() ?: "") to si.streamSegments.map { it.title to it.startTimeSeconds }
+
+    fun htmlToText(h: String): String = h.replace(Regex("(?i)<br\\s*/?>"), "\n").replace(Regex("<[^>]+>"), "")
+        .replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").trim()
+
+    // ---------- more rows (loaded page by page while browsing) ----------
+
+    /** "Vì bạn đã xem …" for the watched videos number [from] until [until] (most recent first). */
+    suspend fun becauseYouWatched(from: Int, until: Int): List<Row> = coroutineScope {
+        Library.ready.await()
+        Library.history.value.filter { it.kind == Kind.VIDEO && !it.isLive }.distinctBy { it.key }
+            .drop(from).take(until - from).map { v ->
+                async {
+                    runCatching {
+                        Row("Vì bạn đã xem \"${v.title.take(40)}\"",
+                            stream(v.url).relatedItems.mapNotNull { Item.from(it) }.filter { it.isStream },
+                            id = "youtube:related:${v.key}", source = "youtube")
+                    }.getOrNull()
+                }
+            }.awaitAll().filterNotNull()
+    }
+
+    /** One row per followed channel (latest uploads), most recently followed first. */
+    suspend fun channelRows(max: Int): List<Row> = coroutineScope {
+        Library.ready.await()
+        val gate = kotlinx.coroutines.sync.Semaphore(4)
+        Library.channels.value.filter { it.kind == Kind.CHANNEL }.take(max).map { ch ->
+            async(Dispatchers.IO) {
+                gate.acquire()
+                try {
+                    runCatching {
+                        Row("Mới từ ${ch.title}", FeedInfo.getInfo(yt, ch.url).relatedItems.mapNotNull { Item.from(it) },
+                            id = "youtube:channel:${ch.url}", source = "youtube")
+                    }.getOrNull()
+                } finally { gate.release() }
+            }
+        }.awaitAll().filterNotNull()
+    }
+
+    /**
+     * Topic rows built from YouTube search. Labelled "Khám phá: …" so it is clear these are search
+     * results for a topic, not YouTube's own editorial shelves.
+     */
+    suspend fun explore(topics: List<Pair<String, String>>, filter: String, music: Boolean): List<Row> = coroutineScope {
+        val gate = kotlinx.coroutines.sync.Semaphore(4)
+        topics.map { (label, query) ->
+            async {
+                gate.acquire()
+                try {
+                    runCatching { Row("Khám phá: $label", search(query, filter).items.filter { !music || it.kind != Kind.CHANNEL },
+                        id = "${if (music) "ytmusic" else "youtube"}:explore:$label", source = if (music) "ytmusic" else "youtube") }.getOrNull()
+                } finally { gate.release() }
+            }
+        }.awaitAll().filterNotNull().filter { it.items.size >= 4 }
+    }
+
+    suspend fun musicHome(): List<Row> = coroutineScope {
+        Library.ready.await()
+        val recent = Library.history.value.filter { it.kind == Kind.SONG }
+        val seed = recent.firstOrNull()
+        val radio = async { seed?.let { s -> runCatching { mix(s).drop(1).take(25) }.getOrNull() } }
+        val trending = async { runCatching { kiosk("trending_music", music = true) }.getOrDefault(emptyList()) }
+        val charts = async {
+            runCatching { search("top hits việt nam ${java.time.Year.now()}", Q.MUSIC_PLAYLISTS).items }
+                .getOrDefault(emptyList())
+        }
+        val newReleases = async {
+            runCatching { search("nhạc mới nhất", Q.MUSIC_SONGS).items }.getOrDefault(emptyList())
+        }
+        val rows = mutableListOf<Row>()
+        if (recent.isNotEmpty()) rows += Row("Nghe lại", recent.take(20))
+        radio.await()?.takeIf { it.isNotEmpty() }?.let { rows += Row("Radio từ \"${seed!!.title.take(36)}\"", it) }
+        Library.favorites.value.filter { it.kind == Kind.SONG }.takeIf { it.isNotEmpty() }
+            ?.let { rows += Row("Bài hát đã thích", it) }
+        // Honest labels: these two rows are search results, not editorial charts (P0 fix).
+        newReleases.await().takeIf { it.isNotEmpty() }?.let { rows += Row("Từ tìm kiếm: nhạc mới", it) }
+        trending.await().takeIf { it.isNotEmpty() }?.let { rows += Row("Thịnh hành", it) }
+        charts.await().takeIf { it.isNotEmpty() }?.let { rows += Row("Từ tìm kiếm: playlist top hits", it) }
+        Library.playlists.value.takeIf { it.isNotEmpty() }?.let { rows += Row("Playlist đã lưu", it) }
+        rows
+    }
+
+    // ---------- search ----------
+    suspend fun search(query: String, filter: String = Q.ALL): Paged = io {
+        val music = filter.startsWith("music_")
+        val handler = yt.searchQHFactory.fromQuery(query, listOf(filter), "")
+        val info = SearchInfo.getInfo(yt, handler)
+        Paged(
+            info.relatedItems.mapNotNull { Item.from(it, music) },
+            more(info.nextPage, { page ->
+                SearchInfo.getMoreItems(yt, handler, page).let { it.items to it.nextPage }
+            }, music)
+        )
+    }
+
+    /** Generic pager: turns a "load page" function into a chain of Paged. */
+    private fun more(
+        page: Page?,
+        load: (Page) -> Pair<List<InfoItem>, Page?>,
+        music: Boolean = false,
+    ): (suspend () -> Paged)? {
+        if (page == null || !Page.isValid(page)) return null
+        return {
+            io {
+                val (items, next) = load(page)
+                Paged(items.mapNotNull { Item.from(it, music) }, more(next, load, music))
+            }
+        }
+    }
+
+    suspend fun searchAllMusic(query: String): List<Row> = coroutineScope {
+        val specs = listOf(
+            "Bài hát" to Q.MUSIC_SONGS,
+            "Album" to Q.MUSIC_ALBUMS,
+            "Nghệ sĩ" to Q.MUSIC_ARTISTS,
+            "Video nhạc" to Q.MUSIC_VIDEOS,
+            "Playlist" to Q.MUSIC_PLAYLISTS,
+        )
+        specs.map { (t, f) ->
+            async { Row(t, runCatching { search(query, f).items }.getOrDefault(emptyList())) }
+        }.awaitAll().filter { it.items.isNotEmpty() }
+    }
+
+    suspend fun suggestions(query: String): List<String> = io {
+        runCatching { yt.suggestionExtractor.suggestionList(query) }.getOrDefault(emptyList())
+    }
+
+    // ---------- streams ----------
+    suspend fun stream(url: String, fresh: Boolean = false): StreamInfo = io {
+        val key = Item(url, "").key
+        val cached = streamCache.get(key)
+        // stream URLs expire after ~6h; refresh after 2h to be safe
+        if (!fresh && cached != null && System.currentTimeMillis() - cached.first < 2 * 3600_000L) {
+            cached.second
+        } else {
+            val normalized = url.replace("music.youtube.com", "www.youtube.com")
+            StreamInfo.getInfo(yt, normalized).also { streamCache.put(key, System.currentTimeMillis() to it) }
+        }
+    }
+
+    /** YouTube Music radio for a song (first item is the seed). */
+    suspend fun mix(seed: Item): List<Item> = io {
+        val id = seed.videoId ?: return@io emptyList()
+        val info = PlaylistInfo.getInfo(yt, "https://www.youtube.com/watch?v=$id&list=RDAMVM$id")
+        info.relatedItems.mapNotNull { Item.from(it, music = true) }
+    }
+
+    // ---------- playlists / channels ----------
+    suspend fun playlist(url: String, music: Boolean): PlaylistData = io {
+        val info = PlaylistInfo.getInfo(yt, url)
+        val item = Item(
+            url = url, title = info.name, author = Item.cleanArtist(info.uploaderName ?: ""),
+            authorUrl = info.uploaderUrl,
+            thumb = Item.bestImage(info.thumbnails, 480),
+            kind = if (music) Kind.ALBUM else Kind.PLAYLIST, count = info.streamCount,
+        )
+        PlaylistData(
+            item,
+            Paged(info.relatedItems.mapNotNull { Item.from(it, music) },
+                more(info.nextPage, { p -> PlaylistInfo.getMoreItems(yt, url, p).let { it.items to it.nextPage } }, music))
+        )
+    }
+
+    suspend fun channel(url: String, music: Boolean): ChannelData = io {
+        val info = ChannelInfo.getInfo(yt, url)
+        val item = Item(
+            url = url, title = info.name, thumb = Item.bestImage(info.avatars, 240),
+            kind = if (music) Kind.ARTIST else Kind.CHANNEL, count = info.subscriberCount,
+        )
+        val videosTab = info.tabs.firstOrNull { ChannelTabs.VIDEOS in it.contentFilters }
+            ?: info.tabs.firstOrNull { ChannelTabs.TRACKS in it.contentFilters }
+        val videos = if (videosTab != null) runCatching {
+            val t = ChannelTabInfo.getInfo(yt, videosTab)
+            Paged(t.relatedItems.mapNotNull { Item.from(it, music) },
+                more(t.nextPage, { p -> ChannelTabInfo.getMoreItems(yt, videosTab, p).let { it.items to it.nextPage } }, music))
+        }.getOrDefault(Paged(emptyList(), null)) else Paged(emptyList(), null)
+        val plTab = info.tabs.firstOrNull { ChannelTabs.ALBUMS in it.contentFilters }
+            ?: info.tabs.firstOrNull { ChannelTabs.PLAYLISTS in it.contentFilters }
+        val playlists = plTab?.let { tab ->
+            runCatching {
+                ChannelTabInfo.getInfo(yt, tab).relatedItems.mapNotNull { Item.from(it, music) }
+            }.getOrNull()
+        } ?: emptyList()
+        ChannelData(item, Item.bestImage(info.banners, 400), info.description ?: "", videos, playlists)
+    }
+
+    suspend fun subscriptionFeed(limit: Int = 60): List<Item> = coroutineScope {
+        // At most 6 channel feeds at a time (P0: avoid 40 parallel requests on weak boxes).
+        val gate = kotlinx.coroutines.sync.Semaphore(6)
+        Library.channels.value.take(40).map { ch ->
+            async(Dispatchers.IO) {
+                gate.acquire()
+                try { runCatching {
+                    FeedInfo.getInfo(yt, ch.url).relatedItems.mapNotNull { si ->
+                        val ts = si.uploadDate?.offsetDateTime()?.toEpochSecond() ?: 0L
+                        Item.from(si)?.let { ts to it }
+                    }
+                }.getOrDefault(emptyList()) } finally { gate.release() }
+            }
+        }.awaitAll().flatten().sortedByDescending { it.first }.map { it.second }
+            .distinctBy { it.key }.take(limit)
+    }
+
+    // ---------- SponsorBlock ----------
+    data class Segment(val start: Double, val end: Double, val category: String)
+
+    suspend fun sponsorSegments(videoId: String): List<Segment> = io {
+        val cats = URLEncoder.encode("[\"sponsor\",\"selfpromo\",\"interaction\",\"music_offtopic\"]", "UTF-8")
+        val txt = YouTube.getText("https://sponsor.ajay.app/api/skipSegments?videoID=$videoId&categories=$cats")
+            ?: return@io emptyList()
+        runCatching {
+            val a = JSONArray(txt)
+            List(a.length()) {
+                val o = a.getJSONObject(it); val s = o.getJSONArray("segment")
+                Segment(s.getDouble(0), s.getDouble(1), o.getString("category"))
+            }.filter { it.end - it.start > 1 }
+        }.getOrDefault(emptyList())
+    }
+}

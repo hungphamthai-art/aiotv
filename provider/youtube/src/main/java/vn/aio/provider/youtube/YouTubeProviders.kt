@@ -1,0 +1,126 @@
+package vn.aio.provider.youtube
+
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory as Q
+import vn.aio.core.data.Library
+import vn.aio.core.model.ChannelData
+import vn.aio.core.model.Item
+import vn.aio.core.model.Kind
+import vn.aio.core.model.Paged
+import vn.aio.core.model.PlaylistData
+import vn.aio.core.model.Row
+import vn.aio.core.provider.AppError
+import vn.aio.core.provider.Capability
+import vn.aio.core.provider.MediaProvider
+import vn.aio.core.provider.SearchScope
+import vn.aio.core.provider.Section
+
+private fun isYouTube(url: String) = url.contains("youtube.com/") || url.contains("youtu.be/")
+private fun isMusicItem(item: Item) = item.isMusic || item.url.contains("music.youtube.com")
+
+/** NewPipe/network exceptions → AppError with the existing Vietnamese messages. */
+internal suspend fun <T> yt(block: suspend () -> T): T = try { block() } catch (e: AppError) { throw e } catch (e: Exception) {
+    val generic = AppError.from(e)
+    throw if (generic is AppError.Unknown) AppError.Unavailable(YouTubeErrors.describe(e) ?: (e.message ?: "Lỗi YouTube"), e) else generic
+}
+
+/**
+ * YouTube videos, live, channels, playlists and subscriptions (local follow list), ad-free via
+ * NewPipe Extractor. No sign-in yet: subscriptions are followed locally (Google OAuth is a later phase).
+ */
+private val videoTopics1 = listOf(
+    "Tin tức" to "tin tức mới nhất hôm nay", "Âm nhạc Việt" to "nhạc việt mới nhất mv", "Hài" to "hài mới nhất",
+    "Ẩm thực" to "nấu ăn món ngon", "Du lịch" to "du lịch việt nam vlog",
+)
+private val videoTopics2 = listOf(
+    "Bóng đá" to "bóng đá highlights", "Công nghệ" to "đánh giá công nghệ điện thoại", "Trò chơi" to "game việt gameplay",
+    "Khoa học" to "khoa học khám phá thế giới", "Podcast" to "podcast tiếng việt", "Phim ngắn" to "phim ngắn việt nam",
+)
+private val musicTopics1 = listOf(
+    "V-Pop" to "vpop hits", "Rap Việt" to "rap việt", "Ballad" to "ballad việt buồn", "Lofi chill" to "lofi chill việt",
+    "Bolero" to "bolero trữ tình",
+)
+private val musicTopics2 = listOf(
+    "K-Pop" to "kpop hits", "US-UK" to "us uk top hits", "EDM" to "edm remix", "Nhạc Hoa" to "nhạc hoa lời việt",
+    "Acoustic" to "acoustic cover", "Nhạc không lời" to "nhạc không lời piano thư giãn",
+)
+
+class YouTubeProvider : MediaProvider {
+    override val id = "youtube"
+    override val name = "YouTube"
+    override val capabilities = setOf(
+        Capability.CATALOG, Capability.SEARCH, Capability.SUGGESTIONS, Capability.COLLECTIONS,
+        Capability.PLAYBACK, Capability.LIVE, Capability.SUBSCRIPTIONS,
+    )
+
+    override fun handles(item: Item) = isYouTube(item.url) && !isMusicItem(item)
+
+    override suspend fun rows(section: Section, page: Int): List<Row> = if (page > 0) more(section, page) else when (section) {
+        // YouTube area home: subscriptions, "because you watched", watch again, trending kiosks.
+        Section.YOUTUBE -> yt { YouTubeApi.videoHome(includeLive = false) }.map { it.copy(source = id, id = if (it.id == it.title) "youtube:${it.title}" else it.id) }
+        // Live TV area: YouTube live streams (IPTV rows come from the IPTV provider).
+        Section.LIVE_TV -> listOf(Row("YouTube đang phát trực tiếp", yt { YouTubeApi.kiosk("live") }, id = "youtube:live", source = id))
+        Section.SUBSCRIPTIONS -> listOf(Row("Kênh đăng ký", yt { YouTubeApi.subscriptionFeed(90) }, id = "youtube:subscriptions", source = id))
+        else -> emptyList()
+    }
+
+    override suspend fun search(query: String, scope: SearchScope): List<Row> {
+        if (scope != SearchScope.VIDEOS) return emptyList()
+        val all = yt { YouTubeApi.search(query).items }
+        return listOf(
+            Row("Video", all.filter { it.isStream }, id = "youtube:search:videos", source = id),
+            Row("Kênh & danh sách phát", all.filter { !it.isStream }, id = "youtube:search:other", source = id),
+        )
+    }
+
+    /** Later pages of the YouTube home: more "because you watched", one row per channel, topics. */
+    private suspend fun more(section: Section, page: Int): List<Row> = if (section != Section.YOUTUBE) emptyList() else when (page) {
+        1 -> YouTubeApi.becauseYouWatched(1, 3) + YouTubeApi.channelRows(6)
+        2 -> YouTubeApi.explore(videoTopics1, Q.VIDEOS, music = false)
+        3 -> YouTubeApi.explore(videoTopics2, Q.VIDEOS, music = false)
+        else -> emptyList()
+    }
+
+    override suspend fun searchPaged(query: String, scope: SearchScope): Paged? =
+        if (scope == SearchScope.VIDEOS) yt { YouTubeApi.search(query) } else null
+
+    override suspend fun suggestions(query: String) = YouTubeApi.suggestions(query)
+
+    override suspend fun playlist(item: Item): PlaylistData = yt { YouTubeApi.playlist(item.url, music = false) }
+    override suspend fun comments(item: Item): vn.aio.core.model.CommentPage? = yt { YouTubeApi.comments(item.url) }
+    override suspend fun channel(item: Item): ChannelData = yt { YouTubeApi.channel(item.url, music = false) }
+}
+
+/** YouTube Music: songs, albums, artists, radio, trending — ad-free via NewPipe Extractor. */
+class YouTubeMusicProvider : MediaProvider {
+    override val id = "ytmusic"
+    override val name = "YouTube Music"
+    override val capabilities = setOf(
+        Capability.CATALOG, Capability.SEARCH, Capability.COLLECTIONS, Capability.PLAYBACK, Capability.MUSIC,
+    )
+
+    override fun handles(item: Item) = isYouTube(item.url) && isMusicItem(item)
+
+    override suspend fun rows(section: Section, page: Int): List<Row> = when (section) {
+        Section.MUSIC -> when (page) {
+            0 -> yt { YouTubeApi.musicHome() }.map { it.copy(source = id, id = "ytmusic:${it.title}") }
+            1 -> YouTubeApi.explore(musicTopics1, Q.MUSIC_PLAYLISTS, music = true)
+            2 -> YouTubeApi.explore(musicTopics2, Q.MUSIC_PLAYLISTS, music = true)
+            else -> emptyList()
+        }
+        else -> emptyList()
+    }
+
+    override suspend fun search(query: String, scope: SearchScope): List<Row> = when (scope) {
+        SearchScope.MUSIC -> yt { YouTubeApi.searchAllMusic(query) }.map { it.copy(source = id) }
+        // Video search also shows matching songs, after the videos.
+        SearchScope.VIDEOS -> listOf(Row("Bài hát", yt { YouTubeApi.search(query, Q.MUSIC_SONGS).items }, id = "ytmusic:search:songs", source = id))
+        else -> emptyList()
+    }
+
+    override suspend fun playlist(item: Item): PlaylistData = yt { YouTubeApi.playlist(item.url, music = true) }
+    override suspend fun comments(item: Item): vn.aio.core.model.CommentPage? = if (item.kind == Kind.SONG) yt { YouTubeApi.comments(item.url) } else null
+    override suspend fun channel(item: Item): ChannelData = yt { YouTubeApi.channel(item.url, music = true) }
+}
+

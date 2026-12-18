@@ -1,0 +1,6 @@
+# AIO TV baseline profile (P3 perf). Library profiles (Compose, Media3, Coil…) are merged by AGP;
+# these rules pre-compile all app and core code so the first minutes are not interpreted/JIT.
+HSPLvn/songtv/app/**->**(**)**
+HSPLvn/aio/**->**(**)**
+Lvn/songtv/app/**;
+Lvn/aio/**;

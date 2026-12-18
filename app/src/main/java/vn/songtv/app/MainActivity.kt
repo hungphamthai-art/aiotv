@@ -1,0 +1,247 @@
+package vn.songtv.app
+
+import vn.aio.core.designsystem.*
+import android.content.ComponentName
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.view.KeyEvent
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.delay
+import vn.aio.core.model.Item
+import vn.aio.core.model.Kind
+import vn.songtv.app.data.Prefs
+import vn.songtv.app.player.PlaybackService
+import vn.songtv.app.player.PlayerManager
+import vn.songtv.app.ui.ItemMenu
+import vn.songtv.app.ui.KeyHub
+import vn.songtv.app.ui.MiniPlayer
+import vn.songtv.app.ui.Nav
+import vn.songtv.app.ui.TopNav
+import vn.songtv.app.ui.Screen
+import vn.songtv.app.ui.Toast
+import vn.songtv.app.ui.screens.ChannelScreen
+import vn.songtv.app.ui.screens.HomeScreen
+import vn.songtv.app.ui.screens.LibraryScreen
+import vn.songtv.app.ui.screens.MusicScreen
+import vn.songtv.app.ui.screens.NowPlayingScreen
+import vn.songtv.app.ui.screens.PlaylistScreen
+import vn.songtv.app.ui.screens.SearchScreen
+import vn.songtv.app.ui.screens.SettingsScreen
+import vn.songtv.app.ui.screens.SplashScreen
+import vn.songtv.app.ui.screens.SubsScreen
+import vn.songtv.app.ui.screens.VideoScreen
+
+@UnstableApi
+class MainActivity : ComponentActivity() {
+    private var controller: ListenableFuture<MediaController>? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        current = this
+        // A crash in the previous run? Show it with plain Android views (no Compose) so it can be read.
+        CrashLog.takeLast()?.let { showCrash(it); return }
+        CrashLog.step("notifPermission") { askNotificationPermissionOnce() }
+        CrashLog.step("intent") { handleIntent(intent) }
+        setContent {
+            AppTheme {
+                var splash by remember { mutableStateOf(savedInstanceState == null) }
+                LaunchedEffect(Unit) { delay(1700); splash = false }
+                Box(Modifier.fillMaxSize().background(C.Bg)) {
+                    if (splash) SplashScreen() else AppContent(onExit = { finish() })
+                }
+            }
+        }
+        // JankStats needs the window's DecorView, which exists only after setContent (P0 hotfix:
+        // calling it earlier crashed the app at launch).
+        CrashLog.step("jankstats") { vn.songtv.app.perf.Perf.track(window) }
+    }
+
+    private fun showCrash(text: String) {
+        val pad = (24 * resources.displayMetrics.density).toInt()
+        val tv = android.widget.TextView(this).apply {
+            setText("Lần mở trước AIO TV bị lỗi. Chụp màn hình này gửi cho người hỗ trợ.\n\n$text")
+            setTextColor(android.graphics.Color.WHITE)
+            textSize = 12f
+            setPadding(pad, pad, pad, pad)
+        }
+        val btn = android.widget.Button(this).apply {
+            setText("Tiếp tục mở app")
+            setOnClickListener { recreate() }
+        }
+        val col = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setBackgroundColor(android.graphics.Color.BLACK)
+            addView(btn); addView(tv)
+        }
+        setContentView(android.widget.ScrollView(this).apply { addView(col) })
+        btn.requestFocus()
+    }
+
+    /** Android 13+: the playback notification needs this permission (asked once). */
+    private fun askNotificationPermissionOnce() {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        val sp = getSharedPreferences("settings", MODE_PRIVATE)
+        if (sp.getBoolean("askedNotif", false)) return
+        sp.edit().putBoolean("askedNotif", true).apply()
+        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    /** Opens YouTube / YouTube Music links shared to the app. */
+    private fun handleIntent(intent: Intent?) {
+        val url = intent?.data?.toString() ?: return
+        val music = url.contains("music.youtube.com")
+        Nav.enter(vn.songtv.app.ui.Mode.YOUTUBE)
+        when {
+            url.contains("list=") && !url.contains("v=") ->
+                Nav.go(Screen.Playlist(Item(url, "Playlist", kind = if (music) Kind.ALBUM else Kind.PLAYLIST)))
+            url.contains("/channel/") || url.contains("/@") ->
+                Nav.go(Screen.Channel(Item(url, "", kind = if (music) Kind.ARTIST else Kind.CHANNEL)))
+            else -> Nav.open(Item(url, "", kind = if (music) Kind.SONG else Kind.VIDEO))
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Binding a controller starts the media session service (background playback + notification).
+        if (connectMediaSession) CrashLog.step("mediaController") {
+            controller = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        val pm = PlayerManager
+        if (pm.isReady && pm.current.value != null && !pm.audioOnly.value && !Prefs.backgroundVideo) pm.exo.pause()
+        controller?.let { MediaController.releaseFuture(it) }
+        controller = null
+    }
+
+    override fun onDestroy() {
+        if (current === this) current = null
+        super.onDestroy()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (KeyHub.handler?.invoke(event) == true) return true
+        return super.dispatchKeyEvent(event)
+    }
+
+    // ---------- auto frame rate (AFR) ----------
+    fun matchFrameRate(fps: Float) {
+        if (!Prefs.afr || fps <= 1f || Build.VERSION.SDK_INT < 23) return
+        val display = window.decorView.display ?: return
+        val cur = display.mode
+        val same = display.supportedModes.filter {
+            it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight
+        }
+        fun ratio(rate: Float) = rate / fps
+        val best = same.filter {
+            val r = ratio(it.refreshRate); r >= 0.99f && kotlin.math.abs(r - Math.round(r)) < 0.012f
+        }.minByOrNull { ratio(it.refreshRate) } ?: return
+        if (best.modeId == cur.modeId) return
+        window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
+    }
+
+    fun resetFrameRate() {
+        if (Build.VERSION.SDK_INT < 23) return
+        if (window.attributes.preferredDisplayModeId != 0) {
+            window.attributes = window.attributes.apply { preferredDisplayModeId = 0 }
+        }
+    }
+
+    fun keepScreenOn(on: Boolean) {
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    companion object {
+        var current: MainActivity? = null
+        /** Tests turn this off: the test sandbox can't bind the media service. */
+        @JvmStatic var connectMediaSession = true
+    }
+}
+
+@UnstableApi
+@androidx.compose.runtime.Composable
+private fun AppContent(onExit: () -> Unit) {
+    val top = Nav.top
+    BackHandler(enabled = Nav.menuFor.value == null) { if (!Nav.back()) onExit() }
+
+    Box(Modifier.fillMaxSize()) {
+        if (top == Screen.Hub) {
+            vn.songtv.app.ui.screens.HubScreen()
+        } else if (top.isFullscreen) {
+            when (top) {
+                Screen.Video -> VideoScreen()
+                else -> NowPlayingScreen()
+            }
+        } else {
+            // Netflix-style: hero screens draw under a transparent top bar; others start below it.
+            Box(Modifier.fillMaxSize().padding(top = if (top.isHero) 0.dp else 76.dp)) {
+                AnimatedContent(
+                    targetState = top,
+                    transitionSpec = { fadeIn(androidx.compose.animation.core.tween(220)) togetherWith fadeOut(androidx.compose.animation.core.tween(160)) },
+                    label = "screen",
+                ) { s ->
+                    when (s) {
+                        Screen.Search -> SearchScreen()
+                        Screen.Home -> HomeScreen()
+                        Screen.YouTube -> vn.songtv.app.ui.screens.YouTubeScreen()
+                        Screen.Explore -> vn.songtv.app.ui.screens.ExploreScreen()
+                        Screen.IptvSetup -> vn.songtv.app.ui.screens.IptvSetupScreen()
+                        Screen.Movies -> vn.songtv.app.ui.screens.MoviesScreen()
+                        Screen.Series -> vn.songtv.app.ui.screens.SeriesScreen()
+                        Screen.TV -> vn.songtv.app.ui.screens.TvScreen()
+                        Screen.Anime -> vn.songtv.app.ui.screens.AnimeScreen()
+                        Screen.Music -> MusicScreen()
+                        Screen.Subs -> SubsScreen()
+                        Screen.Library -> LibraryScreen()
+                        Screen.Settings -> SettingsScreen()
+                        Screen.Diagnostics -> vn.songtv.app.ui.screens.DiagnosticsScreen()
+                        is Screen.Channel -> ChannelScreen(s.item)
+                        is Screen.Playlist -> PlaylistScreen(s.item)
+                        is Screen.Detail -> vn.songtv.app.ui.screens.DetailScreen(s.item)
+                        is Screen.Streams -> vn.songtv.app.ui.screens.StreamsScreen(s.item)
+                        Screen.Accounts -> vn.songtv.app.ui.screens.AccountsScreen()
+                        else -> {}
+                    }
+                }
+            }
+            TopNav(overHero = top.isHero, modifier = Modifier.align(Alignment.TopCenter))
+            MiniPlayer(Modifier.align(Alignment.BottomEnd).padding(24.dp))
+        }
+        ItemMenu()
+        Toast(Modifier.align(Alignment.TopCenter).padding(top = 28.dp))
+    }
+}

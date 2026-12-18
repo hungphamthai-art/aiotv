@@ -1,0 +1,158 @@
+package vn.aio.core.data
+
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withTimeout
+import vn.aio.core.model.ChannelData
+import vn.aio.core.model.Item
+import vn.aio.core.model.Kind
+import vn.aio.core.model.LyricLine
+import vn.aio.core.model.Paged
+import vn.aio.core.model.PlaylistData
+import vn.aio.core.model.Row
+import vn.aio.core.model.TitleDetails
+import vn.aio.core.provider.AppError
+import vn.aio.core.provider.Capability
+import vn.aio.core.provider.MediaProvider
+import vn.aio.core.provider.SearchScope
+import vn.aio.core.provider.Section
+
+/**
+ * The single data entry point for the UI ("unified repository"). Screens ask for a section, a
+ * search, details or a collection; this object fans out to the registered providers, isolates
+ * their failures, merges rows in a fixed editorial order and adds the local rows (continue
+ * watching, my list). UI code never talks to a provider directly.
+ */
+object Media {
+    private val providers = MutableStateFlow<List<MediaProvider>>(emptyList())
+
+    /** Errors from the last section load, per provider id (Diagnostics + error states). */
+    val lastErrors = MutableStateFlow<Map<String, AppError>>(emptyMap())
+
+    var providerTimeoutMs = 20_000L
+
+    fun register(vararg p: MediaProvider) {
+        providers.value = (providers.value.filter { old -> p.none { it.id == old.id } } + p)
+    }
+
+    fun all(): List<MediaProvider> = providers.value
+    fun provider(id: String) = providers.value.firstOrNull { it.id == id }
+
+    /** The provider that owns [item]. */
+    fun owner(item: Item): MediaProvider =
+        providers.value.firstOrNull { it.handles(item) } ?: throw AppError.Unsupported("Nguồn của nội dung này")
+
+    /** Editorial order per section (Netflix-style Home). Unknown row ids keep their order after these. */
+    internal val order: Map<Section, List<String>> = mapOf(
+        Section.HOME to listOf(
+            LOCAL_CONTINUE, LOCAL_HISTORY, "cinemeta:movie:popular", "cinemeta:series:popular", "youtube:for-you",
+            "cinemeta:movie:new", "cinemeta:movie:action", "cinemeta:series:anime", "cinemeta:movie:top-rated",
+            "youtube:subscriptions", "ytmusic:trending", LOCAL_MY_LIST,
+        ),
+        Section.YOUTUBE to listOf(LOCAL_CONTINUE),
+    )
+
+    /**
+     * Rows for a section from every provider that has some. A failing or slow provider is skipped
+     * (its error is kept in [lastErrors]); only when nothing at all comes back is an error thrown.
+     */
+    suspend fun section(section: Section, page: Int = 0): List<Row> = coroutineScope {
+        Library.ready.await()
+        val results = providers.value.map { p ->
+            async {
+                p.id to runCatching { withTimeout(providerTimeoutMs) { p.rows(section, page) } }
+            }
+        }.awaitAll()
+        val errs = results.mapNotNull { (id, r) -> r.exceptionOrNull()?.let { id to AppError.from(it) } }.toMap()
+        if (page == 0) lastErrors.value = errs else lastErrors.value = lastErrors.value + errs
+        val rows = results.flatMap { it.second.getOrDefault(emptyList()) } + (if (page == 0) localRows(section) else emptyList())
+        val merged = arrange(section, rows.filter { it.items.isNotEmpty() })
+        if (merged.isEmpty() && page == 0) errs.values.firstOrNull()?.let { throw it }
+        merged
+    }
+
+    /** Most extra pages a screen asks for after page 0. */
+    const val MAX_PAGES = 4
+
+    internal fun arrange(section: Section, rows: List<Row>): List<Row> {
+        val o = order[section] ?: return rows
+        val known = o.mapNotNull { id -> rows.firstOrNull { it.id == id } }
+        return known + rows.filter { r -> o.none { it == r.id } }
+    }
+
+    private fun localRows(section: Section): List<Row> = when (section) {
+        Section.HOME -> listOfNotNull(
+            Row("Tiếp tục xem", Library.continueWatching().map { it.first }.filter { it.isTitle }, id = LOCAL_CONTINUE, source = "local"),
+            Row("Lịch sử xem", Library.recentTitles().filter { t -> Library.continueWatching().none { it.first.key == t.key } }, id = LOCAL_HISTORY, source = "local"),
+            Row("Danh sách của tôi", Library.watchlist.value, id = LOCAL_MY_LIST, source = "local"),
+        )
+        Section.MOVIES -> listOf(Row("Danh sách của tôi", Library.watchlist.value.filter { it.kind == Kind.MOVIE }, id = LOCAL_MY_LIST, source = "local"))
+        Section.SERIES -> listOf(Row("Danh sách của tôi", Library.watchlist.value.filter { it.kind == Kind.SERIES }, id = LOCAL_MY_LIST, source = "local"))
+        Section.YOUTUBE -> listOf(
+            Row("Tiếp tục xem", Library.continueWatching().map { it.first }.filter { !it.isTitle && !it.isLive }, id = LOCAL_CONTINUE, source = "local"),
+        )
+        else -> emptyList()
+    }
+
+    // ---------------- search ----------------
+
+    suspend fun search(query: String, scope: SearchScope): List<Row> = coroutineScope {
+        providers.value.filter { Capability.SEARCH in it.capabilities }
+            .map { p -> async { runCatching { p.search(query, scope) }.getOrDefault(emptyList()) } }
+            .awaitAll().flatten().filter { it.items.isNotEmpty() }
+    }
+
+    /** Endless video search from the first provider that pages for [scope]. */
+    suspend fun searchPaged(query: String, scope: SearchScope = SearchScope.VIDEOS): Paged {
+        var last: Throwable? = null
+        for (p in providers.value.filter { Capability.SEARCH in it.capabilities }) {
+            try { p.searchPaged(query, scope)?.let { return it } } catch (e: Throwable) { last = e }
+        }
+        throw last?.let { AppError.from(it) } ?: AppError.Unsupported("Tìm kiếm")
+    }
+
+    suspend fun suggestions(query: String): List<String> =
+        providers.value.firstOrNull { Capability.SUGGESTIONS in it.capabilities }
+            ?.let { runCatching { it.suggestions(query) }.getOrNull() } ?: emptyList()
+
+    // ---------------- item-level ----------------
+
+    /** Grid page from the first provider that can browse (Cinemeta). */
+    suspend fun catalogPage(q: vn.aio.core.model.CatalogQuery, skip: Int): List<Item> =
+        providers.value.firstOrNull { it.genres(q.kind).isNotEmpty() }?.let { call { it.catalogPage(q, skip) } } ?: emptyList()
+
+    fun genres(kind: Kind): List<Pair<String, String>> = providers.value.firstNotNullOfOrNull { p -> p.genres(kind).ifEmpty { null } } ?: emptyList()
+
+    suspend fun details(item: Item): TitleDetails = call { owner(item).details(item) }
+    suspend fun comments(item: Item): vn.aio.core.model.CommentPage? = call { owner(item).comments(item) }
+    suspend fun playlist(item: Item): PlaylistData = call { owner(item).playlist(item) }
+    suspend fun channel(item: Item): ChannelData = call { owner(item).channel(item) }
+
+    suspend fun lyrics(item: Item): List<LyricLine>? =
+        providers.value.filter { Capability.LYRICS in it.capabilities }.firstNotNullOfOrNull {
+            runCatching { it.lyrics(item) }.getOrNull()
+        }
+
+    /** Every provider's streams for [item], playable ones first (P4/P6). */
+    suspend fun streams(item: Item): List<vn.aio.core.model.StreamOption> = coroutineScope {
+        providers.value.filter { Capability.PLAYBACK in it.capabilities }
+            .map { p -> async { runCatching { withTimeout(providerTimeoutMs) { p.streams(item) } }.getOrDefault(emptyList()) } }
+            .awaitAll().flatten().sortedBy { it.unsupported != null }
+    }
+
+    /** External subtitles from every provider that offers them, de-duplicated by URL. */
+    suspend fun subtitles(item: Item): List<vn.aio.core.model.SubtitleRef> = coroutineScope {
+        providers.value.filter { Capability.SUBTITLES in it.capabilities }
+            .map { p -> async { runCatching { withTimeout(8_000) { p.subtitles(item) } }.getOrDefault(emptyList()) } }
+            .awaitAll().flatten().distinctBy { it.url }
+    }
+
+    private suspend fun <T> call(block: suspend () -> T): T =
+        try { block() } catch (e: Throwable) { throw AppError.from(e) }
+
+    const val LOCAL_CONTINUE = "local:continue"
+    const val LOCAL_MY_LIST = "local:my-list"
+    const val LOCAL_HISTORY = "local:history"
+}
