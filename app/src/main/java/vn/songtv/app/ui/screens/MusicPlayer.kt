@@ -350,7 +350,7 @@ private fun SeekBar(pos: Long, dur: Long, accent: Color, modifier: Modifier) {
 
 /**
  * Bars from the measured spectrum (AudioSpectrum, synced to what is heard and eased every frame),
- * with slowly falling peak markers and a faint reflection. Flat when no real audio is measured.
+ * with a faint reflection. Flat when no real audio is measured.
  */
 @UnstableApi
 @Composable
@@ -369,8 +369,6 @@ private fun Spectrum(accent: Color, second: Color, clock: () -> Long, modifier: 
             val x = i * (bw + gap)
             drawRoundRect(brush, Offset(x, floor - h), Size(bw, h), CornerRadius(bw / 2), alpha = 0.6f + 0.4f * v)
             drawRoundRect(refl, Offset(x, floor + 1.5f * density), Size(bw, (h * 0.35f).coerceAtMost(size.height - floor)), CornerRadius(bw / 2))
-            val p = AudioSpectrum.peaks[i].coerceIn(0f, 1f)
-            if (p > 0.04f) drawRoundRect(Color.White.copy(alpha = 0.75f), Offset(x, floor - barH * p - 3 * density), Size(bw, 2 * density), CornerRadius(1 * density))
         }
     }
 }
@@ -441,6 +439,7 @@ private fun MusicQueue(accent: Color) {
     Column {
         Text("Hàng chờ · ${q.size} bài", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = C.Text, modifier = Modifier.padding(start = 12.dp, bottom = 4.dp))
         Text("OK để phát · giữ OK để sắp xếp / xoá", style = MaterialTheme.typography.labelMedium, color = C.Text3, modifier = Modifier.padding(start = 12.dp, bottom = 10.dp))
+        if (q.size <= idx + 1) Text("Đang tìm bài tiếp theo từ radio YouTube Music…", style = MaterialTheme.typography.bodyMedium, color = C.Text2, modifier = Modifier.padding(start = 12.dp, bottom = 10.dp))
         LazyColumn(state = state, contentPadding = PaddingValues(bottom = 80.dp)) {
             itemsIndexed(q, key = { i, it -> "${it.key}#$i" }) { i, it ->
                 Column {

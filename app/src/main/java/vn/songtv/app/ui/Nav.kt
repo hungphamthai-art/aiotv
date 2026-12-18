@@ -121,7 +121,13 @@ object Nav {
                 if (playAll) {
                     val songs = list.filter { it.isStream }
                     PlayerManager.play(songs, songs.indexOf(item).coerceAtLeast(0), audio = true)
-                } else PlayerManager.play(listOf(item), 0, audio = true, radio = true)
+                } else {
+                    // Like Spotify: the rest of the row plays next, then YouTube Music radio keeps going.
+                    val songs = list.filter { it.isStream && it.kind == Kind.SONG }
+                    val at = songs.indexOfFirst { it.key == item.key }.coerceAtLeast(0)
+                    val rest = if (songs.isEmpty()) listOf(item) else songs.drop(at).take(60)
+                    PlayerManager.play(rest, 0, audio = true, radio = true)
+                }
                 go(Screen.NowPlaying)
             }
             Kind.MOVIE, Kind.SERIES -> go(Screen.Detail(item))

@@ -158,17 +158,22 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private var lastDownAt = 0L
+    /** ▼ is being held for "open the music player" (its repeats and release are swallowed). */
+    private var downHeld = false
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && downHeld) {
+            if (event.action == KeyEvent.ACTION_UP) downHeld = false
+            return true
+        }
         if (KeyHub.handler?.invoke(event) == true) return true
-        // Two quick presses of ▼ (not a held key) open the music player while music plays.
-        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && event.repeatCount == 0 &&
+        // Hold ▼ (about half a second) to open the music player while music plays. While music
+        // plays, holding ▼ therefore opens the player instead of scrolling fast.
+        if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0 &&
             vn.songtv.app.data.Prefs.doubleDownOpen && !Nav.top.isFullscreen && PlayerManager.isReady &&
             PlayerManager.current.value != null && PlayerManager.audioOnly.value) {
-            val now = event.eventTime
-            if (now - lastDownAt < 350) { lastDownAt = 0; Nav.openPlayer(); return true }
-            lastDownAt = now
+            if (event.eventTime - event.downTime >= 450) { downHeld = true; Nav.openPlayer() }
+            return true
         }
         // Remote media keys work on every screen (the video screen's own player handles them there).
         if (event.action == KeyEvent.ACTION_DOWN && Nav.top != vn.songtv.app.ui.Screen.Video && PlayerManager.isReady && PlayerManager.current.value != null) {

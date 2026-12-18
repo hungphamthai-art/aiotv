@@ -149,7 +149,7 @@ fun MiniPlayer(modifier: Modifier = Modifier, floating: Boolean = false) {
 
     if (floating) {
         // Floating card: display only (never takes focus from what you are browsing). Media keys
-        // control it; two quick ▼ open the player.
+        // control it; holding ▼ opens the player.
         Column(modifier.width(320.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xE6101019))
             .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))) {
             Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -157,7 +157,7 @@ fun MiniPlayer(modifier: Modifier = Modifier, floating: Boolean = false) {
                 Bars()
                 Column(Modifier.weight(1f).padding(start = 10.dp)) {
                     PingPongText(it.title, MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
-                    Text(if (playing) "▼▼ mở trình nghe nhạc" else "Đã tạm dừng · ▼▼ để mở", style = MaterialTheme.typography.labelSmall, color = C.Text3, maxLines = 1)
+                    Text(if (playing) "Giữ ▼ để mở trình nghe nhạc" else "Đã tạm dừng · giữ ▼ để mở", style = MaterialTheme.typography.labelSmall, color = C.Text3, maxLines = 1)
                 }
                 Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, Modifier.padding(start = 8.dp).size(22.dp), tint = accent)
             }

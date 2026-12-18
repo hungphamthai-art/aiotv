@@ -247,11 +247,11 @@ fun SettingsScreen() {
         item { Setting("Lời bài hát tự cuộn", onOff(Prefs.lyricsAutoScroll), null) { Prefs.lyricsAutoScroll = !Prefs.lyricsAutoScroll } }
         item {
             val names = mapOf("top" to "Trên thanh menu", "br" to "Góc dưới phải", "bl" to "Góc dưới trái", "bc" to "Giữa cạnh dưới")
-            Setting("Vị trí thanh nhạc", names[Prefs.miniPos] ?: "Trên thanh menu", "Ở góc màn hình thì thanh chỉ hiển thị (không lấy focus); dùng nút media trên remote hoặc bấm nhanh 2 lần ▼ để mở trình nghe nhạc.") {
+            Setting("Vị trí thanh nhạc", names[Prefs.miniPos] ?: "Trên thanh menu", "Ở góc màn hình thì thanh chỉ hiển thị (không lấy focus); dùng nút media trên remote hoặc giữ ▼ để mở trình nghe nhạc.") {
                 val order = listOf("top", "br", "bl", "bc"); Prefs.miniPos = order[(order.indexOf(Prefs.miniPos) + 1) % order.size]
             }
         }
-        item { Setting("Bấm nhanh 2 lần ▼ để mở nhạc", onOff(Prefs.doubleDownOpen), "Khi đang nghe nhạc, ở bất kỳ màn hình nào (trừ lúc xem video).") { Prefs.doubleDownOpen = !Prefs.doubleDownOpen } }
+        item { Setting("Giữ ▼ để mở trình nghe nhạc", onOff(Prefs.doubleDownOpen), "Khi đang nghe nhạc, giữ nút ▼ khoảng nửa giây ở bất kỳ màn hình nào (trừ lúc xem video). Lúc đó giữ ▼ sẽ không cuộn nhanh danh sách.") { Prefs.doubleDownOpen = !Prefs.doubleDownOpen } }
         item { Setting("Thanh nhạc đang phát trên menu", onOff(Prefs.miniPlayer), "Ảnh bìa, tên bài, tiến trình và nút dừng/phát ở thanh trên cùng.") { Prefs.miniPlayer = !Prefs.miniPlayer } }
         item {
             val v = when (Prefs.musicScreen) { "queue" -> "Hàng chờ"; "art" -> "Ảnh bìa"; else -> "Lời bài hát" }
