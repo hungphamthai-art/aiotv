@@ -1,5 +1,6 @@
 package vn.songtv.app.ui.screens
 
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.LaunchedEffect
@@ -82,7 +83,14 @@ fun YouTubeRows(rows: List<DataRow>, progressRowTitle: String?, header: (@Compos
     val saved = remember(placeKey) { YtPlace.spots[placeKey] }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState(saved?.first ?: 0, saved?.offset ?: 0)
     val scope = rememberCoroutineScope()
+    // "Tải thêm video" at the end of each row: what was appended, and which row is loading.
+    val extra = remember(placeKey) { androidx.compose.runtime.mutableStateMapOf<String, List<Item>>() }
+    var loadingRow by remember { mutableStateOf<String?>(null) }
     var focusedRow by remember { androidx.compose.runtime.mutableIntStateOf(-1) }
+    LaunchedEffect(Unit) {
+        var first = true
+        vn.songtv.app.ui.Chrome.toTop.collect { if (first) first = false else { focusedRow = -1; runCatching { listState.animateScrollToItem(0) } } }
+    }
     var focusedCol by remember { androidx.compose.runtime.mutableIntStateOf(saved?.col ?: 0) }
     val rowFirsts = remember { HashMap<Int, Int>() }
     val restore = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -125,7 +133,8 @@ fun YouTubeRows(rows: List<DataRow>, progressRowTitle: String?, header: (@Compos
                         val rowState = androidx.compose.foundation.lazy.rememberLazyListState(if (saved?.row == ri) saved.rowFirst else 0)
                         LaunchedEffect(rowState) { snapshotFlow { rowState.firstVisibleItemIndex }.collect { rowFirsts[ri] = it } }
                         LazyRow(Modifier.focusRestorer(), state = rowState, contentPadding = PaddingValues(horizontal = 48.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                            itemsIndexed(row.items, key = { i, it -> it.url + i }) { i, it ->
+                            val rowItems = row.items + extra[row.id].orEmpty()
+                            itemsIndexed(rowItems, key = { i, it -> it.url + i }) { i, it ->
                                 val p = if (row.title == progressRowTitle) progress[it.key]?.fraction ?: -1f else -1f
                                 val m = Modifier.onFocusChanged { f -> if (f.isFocused) focusedCol = i }
                                     .then(if (saved != null && saved.row == ri && saved.col == i) Modifier.focusRequester(restore) else Modifier)
@@ -139,9 +148,20 @@ fun YouTubeRows(rows: List<DataRow>, progressRowTitle: String?, header: (@Compos
                                 else if (it.kind == Kind.VIDEO) YtCard(it, p, {
                                     vn.songtv.app.player.Preview.stop()
                                     if (isRecRow(row.id)) { vn.aio.core.data.Interests.click(); vn.songtv.app.player.PlayerManager.fromRecommendation += it.key }
-                                    Nav.open(it, row.items, i)
+                                    Nav.open(it, rowItems, i)
                                 }, { Nav.menuFor.value = it }, m, preview = !it.isLive)
                                 else Box(m) { MediaCard(it, onClick = { Nav.open(it, row.items, i) }, onLong = { Nav.menuFor.value = it }) }
+                            }
+                            if (!row.id.endsWith("youtube:shorts") && rowItems.any { it.kind == Kind.VIDEO }) item(key = "more") {
+                                LoadMoreCard(loading = loadingRow == row.id) {
+                                    if (loadingRow == null) scope.launch {
+                                        loadingRow = row.id
+                                        val more = moreLike(rowItems)
+                                        if (more.isEmpty()) Nav.toast.value = "Chưa tìm thêm được video mới"
+                                        extra[row.id] = extra[row.id].orEmpty() + more
+                                        loadingRow = null
+                                    }
+                                }
                             }
                         }
                     }
@@ -242,11 +262,77 @@ private fun ShortCard(item: Item, modifier: Modifier, onClick: () -> Unit) {
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
             border = ClickableSurfaceDefaults.border(focusedBorder = androidx.tv.material3.Border(androidx.compose.foundation.BorderStroke(3.dp, Color.White), shape = RoundedCornerShape(14.dp))),
         ) {
-            AsyncImage(item.thumb ?: thumbFor(item, big = true), item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize()) {
+                AsyncImage(item.thumb ?: thumbFor(item, big = true), item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                // Rest on a Short: it plays in the card too.
+                CardPreview(item, focused)
+            }
         }
         Spacer(Modifier.height(8.dp))
         val title by vn.songtv.app.data.rememberViTitle(item.title)
         Text(title ?: item.title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold, lineHeight = 18.sp),
             color = if (focused) Color.White else C.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** One row of YouTube videos with the YouTube look (translated titles, views, upload time, preview). */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun YtVideoRow(title: String, items: List<Item>, more: (suspend () -> List<Item>)? = null) {
+    var list by remember(items) { mutableStateOf(items) }
+    var loading by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    Column(Modifier.padding(bottom = 18.dp)) {
+        Text(title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 20.sp),
+            color = C.Text, modifier = Modifier.padding(start = 48.dp, bottom = 10.dp))
+        CompositionLocalProvider(LocalBringIntoViewSpec provides rememberPivot(48.dp)) {
+            LazyRow(Modifier.focusRestorer(), contentPadding = PaddingValues(horizontal = 48.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                itemsIndexed(list, key = { i, it -> it.url + i }) { i, it ->
+                    if (it.kind == Kind.VIDEO) YtCard(it, -1f, { vn.songtv.app.player.Preview.stop(); Nav.open(it, list, i) }, { Nav.menuFor.value = it }, preview = !it.isLive)
+                    else MediaCard(it, onClick = { Nav.open(it, list, i) }, onLong = { Nav.menuFor.value = it })
+                }
+                item(key = "more") {
+                    LoadMoreCard(loading) {
+                        if (!loading) scope.launch {
+                            loading = true
+                            val got = runCatching { more?.invoke() ?: moreLike(list) }.getOrDefault(emptyList())
+                            val have = list.map { it.key }.toHashSet()
+                            val add = got.filter { it.key !in have }
+                            if (add.isEmpty()) Nav.toast.value = "Chưa tìm thêm được video mới"
+                            list = list + add; loading = false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** More videos in the spirit of a row: around its last videos, ranked for the viewer, no repeats. */
+internal suspend fun moreLike(row: List<Item>): List<Item> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    val have = row.map { it.key }.toHashSet()
+    val seeds = row.filter { it.kind == Kind.VIDEO }.takeLast(3)
+    val pool = seeds.flatMapIndexed { si, s ->
+        runCatching { vn.aio.provider.youtube.YouTubeApi.related(s.url) }.getOrDefault(emptyList())
+            .mapIndexed { i, it -> vn.aio.core.data.Ranker.Candidate(it, (1.0 - i / 30.0) * (1.0 - si * 0.1), s.title) }
+    }
+    vn.aio.core.data.Ranker.rank(pool, limit = 20, perChannel = 3, discoveryShare = 0.1, exclude = have).map { it.item }
+}
+
+/** The last card of a row: loads more videos into it. */
+@Composable
+internal fun LoadMoreCard(loading: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.size(200.dp, 166.dp),
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+        colors = ClickableSurfaceDefaults.colors(containerColor = C.Surface2, focusedContainerColor = Color.White, contentColor = C.Text, focusedContentColor = Color.Black),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
+    ) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            androidx.tv.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Refresh, null, Modifier.size(34.dp))
+            Spacer(Modifier.height(10.dp))
+            Text(if (loading) "Đang tải…" else "Tải thêm video", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+        }
     }
 }

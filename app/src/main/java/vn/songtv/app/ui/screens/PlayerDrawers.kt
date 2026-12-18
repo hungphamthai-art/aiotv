@@ -237,7 +237,7 @@ private fun AudioTab() {
                 OptionRow(a.label, if (a.supported) null else "TV/loa không giải mã được định dạng này", selected = a == cur) {
                     if (!a.supported) { vn.songtv.app.ui.Nav.toast.value = "TV không phát được ${a.label}. Nối loa/AVR hỗ trợ qua HDMI (passthrough) hoặc chọn rãnh khác."; return@OptionRow }
                     PlayerManager.selectTrack(MC.TRACK_TYPE_AUDIO, a)
-                    Prefs.audioLang = Lang.code(PlayerManager.exo.currentTracks.groups.getOrNull(a.group)?.getTrackFormat(a.track)?.language)
+                    Prefs.audioLang = Lang.code(PlayerManager.exo.currentTracks.groups.getOrNull(a.group)?.getTrackFormat(a.track)?.language).let { if (it == "vi") "" else it }
                     PlayerManager.current.value?.let { vn.songtv.app.player.TitleMemory.saveAudio(it, Prefs.audioLang) }
                     tick++
                 }

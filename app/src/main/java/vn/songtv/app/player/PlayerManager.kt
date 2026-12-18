@@ -80,7 +80,7 @@ object PlayerManager {
     /** Remembered audio language (chosen in the subtitles & audio panel) is applied once per video. */
     private fun applyAudioPreference() {
         if (audioApplied) return
-        val want = (TitleMemory.audioLang(current.value) ?: Prefs.audioLang).ifBlank { return }
+        val want = (TitleMemory.audioLang(current.value) ?: Resolver.preferredAudioLang()).ifBlank { return }
         val list = tracks(C.TRACK_TYPE_AUDIO)
         if (list.size < 2) return
         audioApplied = true
@@ -187,6 +187,14 @@ object PlayerManager {
      * per channel (so the list is not one channel only), interleaved with suggestions from the
      * viewer's own likes and history; nothing just watched, no live streams.
      */
+    /** The player's rows per video, so coming back to a video shows the same rows as before. */
+    val panelCache = object : LinkedHashMap<String, List<Pair<String, List<Item>>>>(32, 0.75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, List<Pair<String, List<Item>>>>) = size > 30
+    }
+
+    /** What YouTube lists next to the current video, as is (the player's "Video liên quan" row). */
+    fun relatedRaw(): List<Item> = related(info.value)
+
     fun upNextFor(si: org.schabi.newpipe.extractor.stream.StreamInfo?): List<Item> {
         val cur = current.value
         val recent = (Library.history.value.take(80) + Library.googleHistory.value.take(150)).map { it.key }.toHashSet()
@@ -532,7 +540,7 @@ object PlayerManager {
                 qualityLabel.value = choice.video?.let { v ->
                     "${v.height}p${if (v.fps > 30) v.fps.toString() else ""} • ${(v.codec ?: "").substringBefore('.').uppercase()}"
                 } ?: if (audioOnly.value) "Chỉ âm thanh" else ""
-                // Start on the original audio language when several dubs exist.
+                // Start on the chosen dub (Vietnamese when available, see Resolver.preferredAudioLang).
                 choice.audio?.audioLocale?.language?.let { lang ->
                     exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
                         .setPreferredAudioLanguage(lang).build()
@@ -774,11 +782,14 @@ object PlayerManager {
         val cur = current.value ?: return
         if (!isYouTube(cur.url)) return
         scope.launch {
-            val recent = Library.history.value.take(60).map { it.key }.toHashSet()
+            val recent = (Library.history.value.take(60) + trail.value).map { it.key }.toHashSet() + cur.key
+            // Videos: the most related one next (YouTube's own order), so an unattended session stays
+            // on the same subject video after video; nothing just watched, no Shorts or lives.
             val candidates = if (cur.kind == Kind.SONG) {
                 runCatching { YouTubeApi.mix(cur) }.getOrDefault(emptyList())
             } else {
-                upNextFor(info.value)
+                related(info.value).filter { !it.isLive && it.duration !in 1..61 && !vn.aio.core.data.Interests.isBlocked(it) }
+                    .ifEmpty { upNextFor(info.value) }
             }
             val pick = candidates.filter { it.key !in recent }.ifEmpty { candidates.drop(1) }
             if (pick.isEmpty()) return@launch

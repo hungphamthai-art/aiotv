@@ -96,9 +96,11 @@ object StreamRules {
      */
     fun pickAudioTracks(cands: List<AudioCand>, preferredLang: String, max: Int = 3): List<AudioCand> {
         val best = cands.groupBy { it.trackId }.values.map { g -> g.maxBy { it.bitrate } }
+        // The viewer's language first when the video has that dub (Vietnamese by default, like the
+        // YouTube app set to Vietnamese), otherwise the original track.
         return best.sortedWith(
-            compareByDescending<AudioCand> { it.original }
-                .thenByDescending { it.language?.startsWith(preferredLang) == true }
+            compareByDescending<AudioCand> { preferredLang.isNotEmpty() && it.language?.startsWith(preferredLang) == true }
+                .thenByDescending { it.original }
                 .thenByDescending { it.language?.startsWith("en") == true }
                 .thenByDescending { it.bitrate }
         ).take(max)
@@ -201,6 +203,9 @@ object Resolver {
         }
     }
 
+    /** "" in settings = Vietnamese when the video has it; "orig" = always the original track. */
+    fun preferredAudioLang(): String = when (val p = vn.songtv.app.data.Prefs.audioLang) { "" -> "vi"; "orig" -> ""; else -> p }
+
     // ---------- media sources ----------
     fun build(info: StreamInfo, audioOnly: Boolean, maxHeight: Int, item: MediaItem): Choice {
         val live = info.streamType == StreamType.LIVE_STREAM || info.streamType == StreamType.AUDIO_LIVE_STREAM
@@ -223,7 +228,7 @@ object Resolver {
                 bitrate = if (a.averageBitrate > 0) a.averageBitrate else a.bitrate,
             )
         }
-        val audioPicked = StreamRules.pickAudioTracks(audioCands, java.util.Locale.getDefault().language)
+        val audioPicked = StreamRules.pickAudioTracks(audioCands, preferredAudioLang())
             .map { audioStreams[it.key] }
         val mainAudio = audioPicked.firstOrNull()
 

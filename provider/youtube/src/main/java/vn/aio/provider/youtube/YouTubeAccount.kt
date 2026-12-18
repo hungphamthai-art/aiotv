@@ -251,6 +251,26 @@ class YouTubeAccount(
         return out
     }
 
+    /** Videos of one playlist through the account (works for private / unlisted ones too). */
+    suspend fun playlistItems(listId: String, max: Int = 300): List<Item> {
+        val out = ArrayList<Item>(); var page: String? = null
+        do {
+            val r = api("GET", "playlistItems?part=snippet&maxResults=50&playlistId=$listId" + (page?.let { "&pageToken=$it" } ?: ""))
+            val a = r.optJSONArray("items")
+            for (i in 0 until (a?.length() ?: 0)) {
+                val sn = a!!.getJSONObject(i).getJSONObject("snippet")
+                val vid = sn.optJSONObject("resourceId")?.optString("videoId") ?: continue
+                val title = sn.optString("title")
+                if (title == "Deleted video" || title == "Private video") continue
+                out += Item("https://www.youtube.com/watch?v=$vid", title, author = sn.optString("videoOwnerChannelTitle").removeSuffix(" - Topic"),
+                    authorUrl = sn.optString("videoOwnerChannelId").ifBlank { null }?.let { "https://www.youtube.com/channel/$it" },
+                    thumb = thumb(sn), kind = Kind.VIDEO)
+            }
+            page = r.optString("nextPageToken").ifBlank { null }
+        } while (page != null && out.size < max)
+        return out
+    }
+
     /** The account's own playlists. */
     suspend fun playlists(): List<Item> {
         val a = api("GET", "playlists?part=snippet,contentDetails&mine=true&maxResults=50").optJSONArray("items") ?: return emptyList()

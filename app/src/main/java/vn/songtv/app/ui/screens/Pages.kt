@@ -1,5 +1,6 @@
 package vn.songtv.app.ui.screens
 
+import androidx.compose.ui.focus.onFocusChanged
 import vn.aio.core.designsystem.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -106,7 +107,7 @@ fun PlaylistScreen(item: Item) {
                 .filter { it.isNotBlank() }.joinToString(" • "), style = MaterialTheme.typography.bodyMedium, color = C.Text2)
             Spacer(Modifier.height(22.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Pill("Phát", { if (songs.isNotEmpty()) { PlayerManager.play(songs, 0, audio = music); Nav.go(if (music) Screen.NowPlaying else Screen.Video) } },
+                Pill("Phát", { if (songs.isNotEmpty()) { PlayerManager.play(songs, 0, audio = music); Nav.go(if (music) Screen.NowPlaying else Screen.Video) } else Nav.toast.value = "Danh sách này chưa có video phát được" },
                     Modifier.focusRequester(playFocus), icon = Icons.Rounded.PlayArrow, primary = true)
                 Pill("", { if (songs.isNotEmpty()) { PlayerManager.play(songs.shuffled(), 0, audio = music); Nav.go(if (music) Screen.NowPlaying else Screen.Video) } }, icon = Icons.Rounded.Shuffle)
                 Pill("", { Library.toggleSaved(d.item); Nav.toast.value = if (!isSaved) "Đã lưu vào thư viện" else "Đã xoá khỏi thư viện" },
@@ -182,8 +183,17 @@ fun ChannelScreen(item: Item) {
     val firstFocus = remember { FocusRequester() }
     LaunchedEffect(d) { delay(100); runCatching { firstFocus.requestFocus() } }
     val videos = d.videos.items
+    // Back while browsing the channel's rows: first back to the top (its header and buttons),
+    // only then out of the channel.
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var atTop by remember { mutableStateOf(true) }
+    androidx.activity.compose.BackHandler(enabled = !atTop) {
+        scope.launch { listState.animateScrollToItem(0); runCatching { firstFocus.requestFocus() }; atTop = true }
+    }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 120.dp)) {
+    LazyColumn(Modifier.fillMaxSize().onFocusChanged { if (it.hasFocus) atTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 40 },
+        state = listState, contentPadding = PaddingValues(bottom = 120.dp)) {
         item {
             Box(Modifier.fillMaxWidth().height(300.dp)) {
                 if (d.banner != null) {
@@ -209,7 +219,22 @@ fun ChannelScreen(item: Item) {
                 }
             }
         }
-        if (videos.isNotEmpty()) item { ItemRow(DataRow(if (music) "Bài hát & video" else "Video mới nhất", videos), onOpen = { it, list, i -> Nav.open(it, list, i) }, onLong = { Nav.menuFor.value = it }) }
+        if (videos.isNotEmpty()) item {
+            // YouTube channels: same cards as the YouTube home (titles in Vietnamese, views, time).
+            if (music) ItemRow(DataRow("Bài hát & video", videos), onOpen = { it, list, i -> Nav.open(it, list, i) }, onLong = { Nav.menuFor.value = it })
+            else {
+                // "Tải thêm video": the channel's older uploads, page by page.
+                val pager = remember(d) { arrayOf(d.videos.more) }
+                fun fill(l: List<vn.aio.core.model.Item>) = l.map { v -> if (v.author.isBlank()) v.copy(author = d.item.title, authorUrl = d.item.url) else v }
+                YtVideoRow("Video mới nhất", fill(videos), more = pager[0]?.let { _ ->
+                    suspend {
+                        val p = pager[0]?.invoke()
+                        pager[0] = p?.more
+                        fill(p?.items.orEmpty())
+                    }
+                })
+            }
+        }
         if (d.playlists.isNotEmpty()) item { ItemRow(DataRow(if (music) "Album & đĩa đơn" else "Danh sách phát", d.playlists), onOpen = { it, _, _ -> Nav.open(it) }, onLong = { Nav.menuFor.value = it }) }
         if (videos.isEmpty() && d.playlists.isEmpty()) item { Box(Modifier.height(300.dp)) { Message("Kênh chưa có nội dung") } }
     }

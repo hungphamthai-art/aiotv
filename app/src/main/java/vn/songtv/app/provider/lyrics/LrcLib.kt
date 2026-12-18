@@ -1,5 +1,6 @@
 package vn.songtv.app.provider.lyrics
 
+import kotlinx.coroutines.async
 import vn.aio.core.designsystem.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -35,6 +36,12 @@ object Lyrics {
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
+    private val quick by lazy { Net.client.newBuilder().callTimeout(8, java.util.concurrent.TimeUnit.SECONDS).build() }
+    private fun fast(url: String): String? = try {
+        quick.newCall(okhttp3.Request.Builder().url(url).header("User-Agent", "NEXORA (Android TV)").build()).execute()
+            .use { r -> if (r.isSuccessful) r.body.string() else null }
+    } catch (_: Exception) { null }
+
     suspend fun find(item: Item): List<LyricLine>? = withContext(Dispatchers.IO) {
         cache[item.key]?.let { return@withContext it.ifEmpty { null } }
         var title = cleanTitle(item.title)
@@ -43,12 +50,19 @@ object Lyrics {
         if (item.kind == Kind.VIDEO && title.contains(" - ")) {
             artist = title.substringBefore(" - ").trim(); title = title.substringAfter(" - ").trim()
         }
+        artist = artist.replace(Regex("""(?i)\s*(official|vevo|- topic|channel)\s*$"""), "").trim()
         val result = runCatching {
             val dur = if (item.duration > 0) "&duration=${item.duration}" else ""
-            val exact = Net.getText("https://lrclib.net/api/get?track_name=${enc(title)}&artist_name=${enc(artist)}$dur")
-                ?.let { JSONObject(it) }
+            // Both lookups at once, 8 s each at most: the exact one can take ~30 s when LRCLib has to
+            // fetch the song elsewhere; the search answers from what it already has.
+            val (exactTxt, searchTxt) = kotlinx.coroutines.coroutineScope {
+                val e = async { kotlinx.coroutines.withTimeoutOrNull(8_000) { fast("https://lrclib.net/api/get?track_name=${enc(title)}&artist_name=${enc(artist)}$dur") } }
+                val q = async { kotlinx.coroutines.withTimeoutOrNull(8_000) { fast("https://lrclib.net/api/search?q=${enc("$artist $title")}") } }
+                e.await() to q.await()
+            }
+            val exact = exactTxt?.let { runCatching { JSONObject(it) }.getOrNull() }
             val obj = exact?.takeIf { it.optString("syncedLyrics").isNotBlank() || it.optString("plainLyrics").isNotBlank() }
-                ?: Net.getText("https://lrclib.net/api/search?q=${enc("$artist $title")}")?.let { txt ->
+                ?: (searchTxt ?: fast("https://lrclib.net/api/search?q=${enc(title)}"))?.let { txt ->
                     val a = JSONArray(txt)
                     val all = List(a.length()) { a.getJSONObject(it) }
                     all.firstOrNull { it.optString("syncedLyrics").isNotBlank() &&

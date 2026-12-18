@@ -1,5 +1,9 @@
 package vn.songtv.app.ui.screens
 
+import vn.aio.core.data.Interests
+import androidx.compose.material.icons.rounded.ThumbDownOffAlt
+import androidx.compose.material.icons.rounded.ThumbDown
+import androidx.compose.material.icons.rounded.ThumbUpOffAlt
 import androidx.tv.material3.Icon
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.foundation.border
@@ -316,7 +320,7 @@ fun VideoScreen() {
             val ver by PlayerManager.episodesVersion.collectAsState()
             val series = remember(item, ver) { PlayerManager.seasonEpisodes().first.isNotEmpty() }
             if (series) SeriesPanel(item, close = { level = 0 }, up = { level = 2 }, onHas = { l3Has = it })
-            else VideoPanel(item, remember(info) { PlayerManager.upNextFor(info) }, close = { level = 0 }, up = { level = 2 }, onHas = { l3Has = it })
+            else VideoPanel(item, remember(info) { PlayerManager.relatedRaw() }, close = { level = 0 }, up = { level = 2 }, onHas = { l3Has = it })
         }
         // "Tập tiếp theo sau 10 giây": thumbnail, title, countdown ring.
         val upNext by PlayerManager.upNext.collectAsState()
@@ -353,65 +357,85 @@ fun VideoScreen() {
 @Composable
 private fun VideoPanel(item: Item?, related: List<Item>, close: () -> Unit, up: () -> Unit, onHas: (Boolean) -> Unit) {
     val nextFocus = remember { FocusRequester() }
-    // Series: every episode of the season. Otherwise: the videos watched before in this session,
-    // then this one, then what YouTube lists next. Either way the current one is marked and focus
-    // starts on the next one, so ◄ goes back to earlier ones.
-    val season = remember(item) { PlayerManager.seasonEpisodes() }
-    val isSeason = season.first.isNotEmpty()
-    val trail by PlayerManager.trail.collectAsState()
-    val progress by Library.progress.collectAsState()
-    val (upNext, curIdx) = remember(item, related, trail, season) {
-        if (isSeason) season
-        else {
-            val before = trail.filter { it.key != item?.key }
-            val keys = before.map { it.key }.toHashSet() + (item?.key ?: "")
-            (before + listOfNotNull(item) + related.filter { it.key !in keys }) to (if (item != null) before.size else -1)
-        }
+    // Three rows, each its own logic: what plays next (the up-next mix), what YouTube relates to
+    // this video, and picks for the viewer from their taste profile. Videos already watched stay out.
+    val raw = remember(item) { PlayerManager.relatedRaw() }
+    // Built once per video and kept: a new video gets new rows, going back to one shows its rows again.
+    val rows = remember(item, related, raw) {
+        item?.key?.let { k -> PlayerManager.panelCache[k] }?.let { return@remember it }
+        val seen = (Library.history.value.take(200) + Library.googleHistory.value.take(400)).map { it.key }.toHashSet()
+        item?.let { seen += it.key }
+        fun ok(i: Item) = i.key !in seen && i.isStream && !i.isLive && i.duration !in 1..61 && !vn.aio.core.data.Interests.isBlocked(i)
+        val taken = HashSet<String>()
+        fun pick(l: List<Item>, n: Int = 30) = l.filter { ok(it) && it.key !in taken }.take(n).also { r -> taken += r.map { it.key } }
+        // A few from the same channel are fine in "Tiếp theo"; the rest get their own row.
+        val sameCh = item?.let { cur -> raw.filter { Interests.channelKey(it) == Interests.channelKey(cur) }.drop(2) }.orEmpty()
+        // "Tiếp theo" = what autoplay plays (the most related first), then the rest of the related list.
+        val next = pick(related.filter { it !in sameCh }, 12)
+        val rel = pick(raw.filter { it !in sameCh })
+        val mine = pick(vn.aio.provider.youtube.YouTubeApi.lastForYou.sortedByDescending { Interests.score(it) })
+        val channel = pick(sameCh)
+        val discover = pick(vn.aio.provider.youtube.YouTubeApi.lastDiscovery)
+        val out = listOf(
+            "Tiếp theo" to next, "Video liên quan" to rel, "Dành cho bạn" to mine,
+            "Thêm từ ${item?.author.orEmpty()}" to channel, "Khám phá nội dung mới" to discover,
+        ).filter { it.second.size >= 2 }
+        if (related.isNotEmpty() && item != null) PlayerManager.panelCache[item.key] = out
+        out
     }
-    val focusIdx = (curIdx + 1).coerceAtMost(upNext.lastIndex).coerceAtLeast(0)
-    val rowState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = (focusIdx - 1).coerceAtLeast(0))
+    var row by remember { mutableIntStateOf(0) }
     var has by remember { mutableStateOf(false) }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(Unit) { grabFocus(nextFocus) { has } }
+    LaunchedEffect(row) { runCatching { listState.animateScrollToItem(row) } }
     Column(
-        Modifier.fillMaxWidth().onFocusChanged { has = it.hasFocus; onHas(it.hasFocus) }.background(Brush.verticalGradient(0f to Color.Transparent, 0.18f to Color(0xE608090D), 1f to C.Bg))
-            .padding(top = 44.dp, bottom = 26.dp)
+        Modifier.fillMaxWidth().fillMaxHeight(0.92f).onFocusChanged { has = it.hasFocus; onHas(it.hasFocus) }
+            .background(Brush.verticalGradient(0f to Color.Transparent, 0.12f to Color(0xE608090D), 1f to C.Bg))
+            .padding(top = 36.dp)
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) false
-                else when (e.key) { Key.DirectionUp -> { up(); true }; Key.DirectionDown -> true; else -> false }
+                else when (e.key) {
+                    Key.DirectionUp -> if (row == 0) { up(); true } else false
+                    Key.DirectionDown -> row >= rows.lastIndex
+                    else -> false
+                }
             }
     ) {
-        // Full title (up to three lines), then channel and stats.
         Column(Modifier.padding(start = 48.dp, end = 48.dp)) {
-            Text(item?.title ?: "", style = MaterialTheme.typography.headlineSmall.copy(lineHeight = 30.sp), color = C.Text, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(item?.title ?: "", style = MaterialTheme.typography.headlineSmall.copy(lineHeight = 30.sp), color = C.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(4.dp))
             Text(item?.subtitle() ?: "", style = MaterialTheme.typography.bodyMedium, color = C.Text2, maxLines = 1)
         }
-        Spacer(Modifier.height(14.dp))
-        // Up next: big thumbnails with full titles, first so Up lands here.
-        if (upNext.isNotEmpty()) {
-            Text(if (isSeason) "Các tập · mùa này" else "Đã xem · Tiếp theo", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = C.Text, modifier = Modifier.padding(start = 48.dp, bottom = 8.dp))
-            CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rememberPivot(48.dp)) {
-                androidx.compose.foundation.lazy.LazyRow(
-                    Modifier.focusRestorer(), state = rowState,
-                    contentPadding = PaddingValues(horizontal = 48.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                ) {
-                    items(upNext.size, key = { i -> upNext[i].url + i }) { i ->
-                        val it = upNext[i]
-                        Box {
-                            val pr = progress[it.key]
-                            YtCard(it, if (i == curIdx) -1f else pr?.let { p -> if (p.dur > 0) (p.pos.toFloat() / p.dur).coerceIn(0f, 1f) else -1f } ?: -1f, {
-                                close()
-                                if (i != curIdx) { if (isSeason) PlayerManager.playEpisode(it) else PlayerManager.playOne(it, audio = false) }
-                            }, { Nav.menuFor.value = it }, if (i == focusIdx) Modifier.focusRequester(nextFocus) else Modifier)
-                            if (i == curIdx) Text("Đang xem", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = Color.White,
-                                modifier = Modifier.padding(8.dp).background(C.Accent, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
+        Spacer(Modifier.height(10.dp))
+        if (rows.isEmpty()) Text("Chưa có video tiếp theo", style = MaterialTheme.typography.bodyMedium, color = C.Text2,
+            modifier = Modifier.padding(start = 48.dp).focusRequester(nextFocus).focusable())
+        CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides NoScroll) {
+            androidx.compose.foundation.lazy.LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 300.dp)) {
+                items(rows.size, key = { rows[it].first }) { r ->
+                    val (title, list) = rows[r]
+                    Column(Modifier.onFocusChanged { if (it.hasFocus) row = r }.padding(bottom = 8.dp)) {
+                        Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = C.Text, modifier = Modifier.padding(start = 48.dp, bottom = 8.dp))
+                        CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rememberPivot(48.dp)) {
+                            androidx.compose.foundation.lazy.LazyRow(
+                                Modifier.focusRestorer(),
+                                contentPadding = PaddingValues(horizontal = 48.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                            ) {
+                                items(list.size, key = { i -> list[i].url + i }) { i ->
+                                    val it = list[i]
+                                    YtCard(it, -1f, {
+                                        close()
+                                        if (r > 0) PlayerManager.fromRecommendation += it.key
+                                        PlayerManager.playOne(it, audio = false)
+                                    }, { Nav.menuFor.value = it }, if (r == 0 && i == 0) Modifier.focusRequester(nextFocus) else Modifier)
+                                }
+                            }
                         }
                     }
                 }
             }
-        } else Text("Chưa có video tiếp theo", style = MaterialTheme.typography.bodyMedium, color = C.Text2, modifier = Modifier.padding(start = 48.dp).focusRequester(nextFocus).focusable())
+        }
     }
 }
 
@@ -785,10 +809,51 @@ private fun MiniControls(focusSeek: Boolean, onKey: () -> Unit, up: () -> Unit, 
             Spacer(Modifier.weight(1f))
             // Right: previous / next (episode for series, video otherwise).
             val series = remember(PlayerManager.current.collectAsState().value) { PlayerManager.seasonEpisodes().first.isNotEmpty() }
-            Pill(if (series) "Tập trước" else "Trước", { PlayerManager.previous() }, icon = Icons.Rounded.SkipPrevious)
-            Pill(if (series) "Tập tiếp" else "Tiếp", { PlayerManager.next() }, icon = Icons.Rounded.SkipNext)
+            if (series) {
+                Pill("Tập trước", { PlayerManager.previous() }, icon = Icons.Rounded.SkipPrevious)
+                Pill("Tập tiếp", { PlayerManager.next() }, icon = Icons.Rounded.SkipNext)
+            } else {
+                RoundIcon(Icons.Rounded.SkipPrevious, { PlayerManager.previous() }, size = 44.dp)
+                RoundIcon(Icons.Rounded.SkipNext, { PlayerManager.next() }, size = 44.dp)
+            }
         }
     }
+}
+
+/**
+ * Like, dislike, subscribe and comments for the YouTube video playing. Signed in with Google they
+ * act on the YouTube account (rating, subscription); either way they teach the taste profile.
+ */
+@UnstableApi
+@Composable
+private fun YtActions(cur: Item, openDrawer: (String) -> Unit) {
+    val acc = vn.songtv.app.App.youtubeAccount
+    val st by acc.state.collectAsState()
+    val signed = st is vn.aio.core.provider.AuthState.SignedIn
+    val vid = cur.videoId
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var rating by remember(vid) { mutableStateOf(if (Library.isFavorite(cur)) "like" else "none") }
+    LaunchedEffect(vid, signed) { if (signed && vid != null) runCatching { acc.rating(vid) }.getOrNull()?.let { rating = it } }
+    val chans by Library.channels.collectAsState()
+    val subscribed = cur.authorUrl != null && chans.any { it.url == cur.authorUrl }
+    fun rate(next: String) {
+        val before = rating; rating = next
+        val fav = Library.isFavorite(cur)
+        if ((next == "like") != fav) Library.toggleFavorite(cur)
+        if (next == "dislike") vn.aio.core.data.Interests.notInterested(cur)
+        if (signed && vid != null) scope.launch { runCatching { acc.rate(vid, next) }.onFailure { rating = before; Nav.toast.value = it.message } }
+    }
+    RoundIcon(if (rating == "like") Icons.Rounded.ThumbUp else Icons.Rounded.ThumbUpOffAlt, { rate(if (rating == "like") "none" else "like") }, size = 44.dp, active = rating == "like")
+    RoundIcon(if (rating == "dislike") Icons.Rounded.ThumbDown else Icons.Rounded.ThumbDownOffAlt, { rate(if (rating == "dislike") "none" else "dislike") }, size = 44.dp, active = rating == "dislike")
+    RoundIcon(Icons.Rounded.Comment, { openDrawer("comments") }, size = 44.dp)
+    val authorUrl = cur.authorUrl
+    if (authorUrl != null) Pill(if (subscribed) "Đã đăng ký" else "Đăng ký", {
+        val ch = Item(authorUrl, cur.author, kind = Kind.CHANNEL)
+        val was = Library.isFollowing(authorUrl)
+        Library.toggleFollow(ch)
+        val cid = Regex("/channel/(UC[\\w-]{20,})").find(authorUrl)?.groupValues?.get(1)
+        if (!was && signed && cid != null) scope.launch { runCatching { acc.subscribe(cid) }.onSuccess { Nav.toast.value = "Đã đăng ký kênh trên YouTube" } }
+    }, icon = Icons.Rounded.Subscriptions, selected = subscribed)
 }
 
 /** Layer 1: current subtitles / audio / source as small pills (the drawers change them). */
@@ -806,10 +871,16 @@ private fun QuickChoices(openDrawer: (String) -> Unit) {
         ).joinToString(" ").ifBlank { "Mặc định" }
     }
     val stream = remember(tick) { PlayerManager.currentStream() }
+    val cur = PlayerManager.current.collectAsState().value
+    val yt = cur != null && PlayerManager.isYouTube(cur.url)
+    val audioTracks = remember(tick) { PlayerManager.tracks(androidx.media3.common.C.TRACK_TYPE_AUDIO).size }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Pill("Phụ đề: " + (if (sub is vn.songtv.app.player.SubChoice.Off) "tắt" else vn.songtv.app.player.Lang.name(sub.lang)),
+        // YouTube: like / dislike / subscribe / comments, like the YouTube app.
+        if (yt) { YtActions(cur!!, openDrawer); Spacer(Modifier.width(6.dp)) }
+        Pill(if (yt) (if (sub is vn.songtv.app.player.SubChoice.Off) "Phụ đề" else vn.songtv.app.player.Lang.name(sub.lang))
+            else "Phụ đề: " + (if (sub is vn.songtv.app.player.SubChoice.Off) "tắt" else vn.songtv.app.player.Lang.name(sub.lang)),
             { openDrawer("subs") }, icon = Icons.Rounded.Subtitles)
-        if (audio != null) Pill(audio, { openDrawer("audio") }, icon = Icons.Rounded.Headphones)
+        if (audio != null && (!yt || audioTracks > 1)) Pill(audio, { openDrawer("audio") }, icon = Icons.Rounded.Headphones)
         if (stream != null) {
             val t = vn.aio.core.model.StreamTags.parse(stream.title)
             Pill(listOf(t.qualityLabel.takeIf { it != "?" } ?: "", t.hdr).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "Nguồn" },

@@ -58,14 +58,16 @@ class StreamRulesTest {
     }
 
     @Test
-    fun originalAudioFirstThenPreferredLanguage() {
+    fun preferredLanguageFirstThenOriginal() {
         val a = listOf(
             AudioCand(0, "es.1", false, "es", 128_000),
             AudioCand(1, "en.4", true, "en", 128_000),
             AudioCand(2, "en.4", true, "en", 160_000),
             AudioCand(3, "vi.1", false, "vi", 128_000),
         )
-        val picked = StreamRules.pickAudioTracks(a, "vi")
-        assertEquals(listOf(2, 3, 0), picked.map { it.key })
+        // Vietnamese dub first (default preference), then the original track
+        assertEquals(listOf(3, 2, 0), StreamRules.pickAudioTracks(a, "vi").map { it.key })
+        // "Bản gốc" setting: no preferred language → original first
+        assertEquals(2, StreamRules.pickAudioTracks(a, "").first().key)
     }
 }

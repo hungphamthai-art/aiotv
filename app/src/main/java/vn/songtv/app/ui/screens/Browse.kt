@@ -92,12 +92,73 @@ import vn.songtv.app.ui.ContentRow
 import vn.songtv.app.ui.Nav
 import vn.songtv.app.ui.Screen
 
-/** In-memory cache so going back to a tab doesn't reload it. */
+/**
+ * Rows cache: in memory (fresh for 20 min) and on disk, so the app opens on what was there last time
+ * at once and refreshes it in the background. Disk copies older than 3 days are deleted; images of
+ * the first rows are fetched ahead into Coil's disk cache.
+ */
 object Cache {
     private val rows = HashMap<String, Pair<Long, List<DataRow>>>()
+    private val disk = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<DataRow>>>()
     private val pages = HashMap<String, Int>()
+    private var dir: java.io.File? = null
+    private var ctx: android.content.Context? = null
+    private const val KEEP_MS = 3 * 24 * 3600_000L
+
+    /** Loads the saved rows (background thread) and deletes old ones. */
+    fun init(context: android.content.Context) {
+        ctx = context.applicationContext
+        val d = java.io.File(context.filesDir, "rows_cache").apply { mkdirs() }; dir = d
+        Thread({
+            d.listFiles()?.forEach { f ->
+                if (System.currentTimeMillis() - f.lastModified() > KEEP_MS) { f.delete(); return@forEach }
+                runCatching {
+                    val o = org.json.JSONObject(f.readText())
+                    val a = o.getJSONArray("rows")
+                    val list = (0 until a.length()).map { i ->
+                        val r = a.getJSONObject(i); val it = r.getJSONArray("items")
+                        DataRow(r.getString("title"), (0 until it.length()).map { j -> Item.fromJson(it.getJSONObject(j)) },
+                            r.optBoolean("big"), r.optString("id"), r.optString("source"))
+                    }
+                    disk[o.getString("key")] = o.getLong("at") to list
+                }.onFailure { f.delete() }
+            }
+        }, "rows-cache-load").start()
+    }
+
+    private fun save(key: String, at: Long, v: List<DataRow>) {
+        val d = dir ?: return
+        Thread({
+            runCatching {
+                val a = org.json.JSONArray()
+                v.take(30).forEach { r ->
+                    a.put(org.json.JSONObject().put("title", r.title).put("big", r.big).put("id", r.id).put("source", r.source)
+                        .put("items", org.json.JSONArray().also { ia -> r.items.take(40).forEach { ia.put(it.toJson()) } }))
+                }
+                java.io.File(d, key.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".json")
+                    .writeText(org.json.JSONObject().put("key", key).put("at", at).put("rows", a).toString())
+            }
+        }, "rows-cache-save").start()
+    }
+
+    /** Images of the first rows into the disk cache, so they show at once. */
+    private fun prefetch(v: List<DataRow>) {
+        val c = ctx ?: return
+        val loader = coil3.SingletonImageLoader.get(c)
+        v.take(4).flatMap { it.items.take(8) }.forEach { i ->
+            val url = (if (i.isTitle) i.backdrop ?: i.thumb else vn.aio.core.designsystem.thumbFor(i, big = true)) ?: return@forEach
+            loader.enqueue(coil3.request.ImageRequest.Builder(c).data(url).size(640, 360).build())
+        }
+    }
+
     fun get(key: String) = rows[key]?.takeIf { System.currentTimeMillis() - it.first < 20 * 60_000 }?.second
-    fun put(key: String, v: List<DataRow>, nextPage: Int = 1) { rows[key] = System.currentTimeMillis() to v; pages[key] = nextPage }
+    /** What was shown last time (memory or disk, up to 3 days): shown at once while fresh rows load. */
+    fun stale(key: String) = (rows[key] ?: disk[key])?.takeIf { System.currentTimeMillis() - it.first < KEEP_MS }?.second
+    fun put(key: String, v: List<DataRow>, nextPage: Int = 1) {
+        val now = System.currentTimeMillis()
+        rows[key] = now to v; pages[key] = nextPage; disk[key] = now to v
+        save(key, now, v); prefetch(v)
+    }
     fun nextPage(key: String) = if (get(key) == null) 1 else pages[key] ?: 1
     fun clear() { rows.clear(); pages.clear() }
     /** Bumped when outside data changed (e.g. Stremio history imported): open screens reload. */
@@ -134,13 +195,15 @@ fun Browse(
 ) {
     var reload by remember { mutableIntStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
-    var rows by remember { mutableStateOf(Cache.get(cacheKey)) }
+    // Fresh rows, or last time's (from disk) shown at once while new ones load in the background.
+    var rows by remember { mutableStateOf(Cache.get(cacheKey) ?: Cache.stale(cacheKey)) }
+    val fresh = remember { Cache.get(cacheKey) != null }
     val gen by Cache.generation.collectAsState()
     var seenGen by remember { mutableIntStateOf(gen) }
     LaunchedEffect(gen) { if (gen != seenGen) { seenGen = gen; reload++ } }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(reload) {
-        if (rows == null || reload > 0) {
+        if (rows == null || !fresh || reload > 0) {
             error = null
             runCatching { load(0) }.onSuccess { rows = it; Cache.put(cacheKey, it) }.onFailure { error = it.message ?: "Lỗi mạng" }
             if (refreshing) { refreshing = false; Nav.toast.value = "Đã làm mới đề xuất" }
@@ -226,6 +289,10 @@ internal fun HeroBrowse(rows: List<DataRow>, progressRowTitle: String?) {
     // per move (row + card) and made rows overshoot and bounce back.
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     var focusedRow by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(Unit) {
+        var first = true
+        vn.songtv.app.ui.Chrome.toTop.collect { if (first) first = false else { focusedRow = -1; hero.atTop = true; runCatching { listState.scrollToItem(0) } } }
+    }
     val leadPx = with(androidx.compose.ui.platform.LocalDensity.current) { 6.dp.toPx() }
     LaunchedEffect(listState) {
         snapshotFlow { focusedRow }.collectLatest { i ->

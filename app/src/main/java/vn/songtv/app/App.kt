@@ -59,6 +59,7 @@ class App : Application(), SingletonImageLoader.Factory {
         Thread({ runCatching { vn.songtv.app.data.ViText.init(this) } }, "vi-text-init").start()
         vn.aio.core.designsystem.Motion.level = effectivePerfMode()
         Library.init(java.io.File(filesDir, "library"))
+        vn.songtv.app.ui.screens.Cache.init(this)
         // 2.2.0, asked by the owner: YouTube suggestions come from the Google account, so what was
         // watched on YouTube inside the app is cleared once (films and the Google account untouched).
         if (!Prefs.ytLocalCleared) Thread({
@@ -96,6 +97,9 @@ class App : Application(), SingletonImageLoader.Factory {
         val lowRam = (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).isLowRamDevice
         return ImageLoader.Builder(context)
             .components { add(OkHttpNetworkFetcherFactory(callFactory = { Net.client })) }
+            // Artwork kept on disk (up to 400 MB, oldest dropped first) so screens open with images.
+            .diskCache { coil3.disk.DiskCache.Builder().directory(okio.Path.Companion.run { java.io.File(context.cacheDir, "image_cache").absolutePath.toPath() }).maxSizeBytes(400L * 1024 * 1024).build() }
+            .memoryCache { coil3.memory.MemoryCache.Builder().maxSizePercent(context, if (lowRam) 0.15 else 0.25).build() }
             .crossfade(true)
             .allowRgb565(lowRam)
             .build()

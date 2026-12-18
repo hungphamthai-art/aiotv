@@ -278,9 +278,9 @@ fun SettingsScreen() {
         }
         item { Setting("Nền phụ đề", if (Prefs.subBg) "Nền tối" else "Viền bóng") { Prefs.subBg = !Prefs.subBg } }
         item {
-            val langs = listOf("", "vi", "en", "ja", "ko", "zh")
-            Setting("Âm thanh ưu tiên", if (Prefs.audioLang.isBlank()) "Bản gốc" else vn.songtv.app.player.Lang.name(Prefs.audioLang),
-                "Với phim có nhiều bản lồng tiếng / thuyết minh.") {
+            val langs = listOf("", "orig", "en", "ja", "ko", "zh")
+            Setting("Âm thanh ưu tiên", when (Prefs.audioLang) { "" -> "Tiếng Việt (nếu có)"; "orig" -> "Bản gốc"; else -> vn.songtv.app.player.Lang.name(Prefs.audioLang) },
+                "Video / phim có bản lồng tiếng: phát bằng ngôn ngữ này nếu có, không có thì bản gốc.") {
                 Prefs.audioLang = langs[(langs.indexOf(Prefs.audioLang).coerceAtLeast(0) + 1) % langs.size]
             }
         }

@@ -88,7 +88,8 @@ class YouTubeProvider(private val account: YouTubeAccount? = null) : MediaProvid
             val subs = h.filter { it.id == "youtube:subscriptions" }.map { it.copy(title = "Tải lên gần đây") }
             val again = h.filter { it.id == "youtube:again" }
             val trending = h - h.filter { it.id == "youtube:subscriptions" }.toSet() - again.toSet()
-            val forYou = p.filter { it.id.startsWith("youtube:foryou") && it.id != "youtube:foryou:discover" }
+            val forYou = p.filter { it.id.startsWith("youtube:foryou") && it.id != "youtube:foryou:discover" && !it.id.startsWith("youtube:foryou:t") }
+            val forYouTopics = p.filter { it.id.startsWith("youtube:foryou:t") }
             val discover = p.firstOrNull { it.id == "youtube:foryou:discover" }
             val seen = (Library.history.value.take(300) + Library.googleHistory.value.take(800)).map { it.key }.toHashSet()
             // "Tiếp tục xem": YouTube videos started on this TV and not finished.
@@ -114,6 +115,7 @@ class YouTubeProvider(private val account: YouTubeAccount? = null) : MediaProvid
             // channels watched most, more suggestions, Nghe lại, watch again, Đề xuất mới, yours, trending.
             val out = ArrayList<Row>()
             forYou.getOrNull(0)?.let { out += it }
+            out += forYouTopics
             resume.takeIf { it.isNotEmpty() }?.let { out += Row("Tiếp tục xem", it, id = "youtube:resume") }
             out += subs
             similar.await().takeIf { it.size >= 5 }?.let { out += Row("Video tương tự nội dung vừa xem", it, id = "youtube:similar") }
@@ -178,7 +180,18 @@ class YouTubeProvider(private val account: YouTubeAccount? = null) : MediaProvid
 
     override suspend fun suggestions(query: String) = YouTubeApi.suggestions(query)
 
-    override suspend fun playlist(item: Item): PlaylistData = yt { YouTubeApi.playlist(item.url, music = false) }
+    override suspend fun playlist(item: Item): PlaylistData {
+        val pub = runCatching { yt { YouTubeApi.playlist(item.url, music = false) } }
+        if (pub.getOrNull()?.items?.items?.isNotEmpty() == true) return pub.getOrThrow()
+        // Private / unlisted playlists of the signed-in account: read them through the account.
+        val acc = account?.takeIf { it.signedIn }
+        val listId = Regex("[?&]list=([\\w-]+)").find(item.url)?.groupValues?.get(1)
+        if (acc != null && listId != null) {
+            val vids = runCatching { acc.playlistItems(listId) }.getOrNull().orEmpty()
+            if (vids.isNotEmpty()) return PlaylistData(item.copy(count = vids.size.toLong()), vn.aio.core.model.Paged(vids, null))
+        }
+        return pub.getOrThrow()
+    }
     override suspend fun comments(item: Item): vn.aio.core.model.CommentPage? = yt { YouTubeApi.comments(item.url) }
     override suspend fun channel(item: Item): ChannelData = yt { YouTubeApi.channel(item.url, music = false) }
 }

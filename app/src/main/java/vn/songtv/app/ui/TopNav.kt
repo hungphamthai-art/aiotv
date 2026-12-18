@@ -61,6 +61,17 @@ import kotlin.math.sin
 object Chrome {
     val navHidden = mutableStateOf(false)
     val navFocused = mutableStateOf(false)
+    /** The selected tab of the top bar (Back from the rows comes here first). */
+    var navTab: FocusRequester? = null
+    /** Bumped to send the open page back to its top. */
+    val toTop = kotlinx.coroutines.flow.MutableStateFlow(0)
+
+    /** Back while browsing a tab's rows: page to the top and focus on the tabs. */
+    fun backToTabs(): Boolean {
+        if (navFocused.value) return false
+        toTop.value++
+        return runCatching { navTab?.requestFocus(); true }.getOrDefault(false)
+    }
 }
 
 /**
@@ -74,6 +85,7 @@ fun TopNav(overHero: Boolean, modifier: Modifier = Modifier) {
     val hidden = Chrome.navHidden.value && overHero && !Chrome.navFocused.value
     val alpha by animateFloatAsState(if (hidden) 0f else 1f, tween(220), label = "nav")
     val selected = remember { FocusRequester() }
+    androidx.compose.runtime.DisposableEffect(selected) { Chrome.navTab = selected; onDispose { if (Chrome.navTab === selected) Chrome.navTab = null } }
     Box(
         modifier.fillMaxWidth().height(76.dp)
             .graphicsLayer { this.alpha = alpha }

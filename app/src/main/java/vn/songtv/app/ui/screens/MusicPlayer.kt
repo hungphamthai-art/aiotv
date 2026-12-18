@@ -184,6 +184,10 @@ fun NowPlayingScreen() {
         lyricsLoading = true
         lyrics = if (Prefs.lyricsOn) runCatching { Media.lyrics(cur) }.getOrNull() else null
         lyricsLoading = false
+        // Fetch the next song's lyrics ahead, so they show at once when it starts.
+        if (Prefs.lyricsOn) PlayerManager.queue.value.getOrNull(PlayerManager.index.value + 1)?.let { n ->
+            kotlinx.coroutines.delay(3000); runCatching { Media.lyrics(n) }
+        }
     }
     var side by remember { mutableStateOf(Prefs.musicScreen) }
     val playFocus = remember { FocusRequester() }
@@ -215,9 +219,9 @@ fun NowPlayingScreen() {
 
         Row(Modifier.fillMaxSize().padding(horizontal = 52.dp, vertical = 30.dp), verticalAlignment = Alignment.CenterVertically) {
             val artMode = side == "art"
-            Column(Modifier.width(if (artMode) 560.dp else 410.dp).fillMaxHeight(), verticalArrangement = Arrangement.Center,
+            Column(Modifier.width(if (artMode) 860.dp else 410.dp).fillMaxHeight(), verticalArrangement = Arrangement.Center,
                 horizontalAlignment = if (artMode) Alignment.CenterHorizontally else Alignment.Start) {
-                Record(art, accent, { angle }, if (artMode) 250.dp else 196.dp, Prefs.vinyl && !lite)
+                Record(art, accent, { angle }, if (artMode) 230.dp else 196.dp, Prefs.vinyl && !lite)
                 Spacer(Modifier.height(16.dp))
                 vn.aio.core.designsystem.PingPongText(cur.title, MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), Modifier.width(if (artMode) 520.dp else 400.dp), color = Color.White)
                 Text(cur.author, style = MaterialTheme.typography.titleMedium, color = C.Text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -225,6 +229,15 @@ fun NowPlayingScreen() {
                 SeekBar(pos, dur, accent, Modifier.width(if (artMode) 520.dp else 390.dp))
                 if (vis) Spectrum(accent, second, { clock }, Modifier.width(if (artMode) 520.dp else 390.dp).padding(top = 6.dp))
                 Spacer(Modifier.height(10.dp))
+                // Big-cover mode: everything on one row, so the buttons (and the way back to lyrics /
+                // queue) always stay on screen.
+                @Composable fun secondary() {
+                    MusicButton(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Thích", accent, { Library.toggleFavorite(cur) }, size = 44.dp, active = fav)
+                    MusicButton(Icons.Rounded.Lyrics, "Lời", accent, { side = "lyrics"; Prefs.musicScreen = "lyrics" }, size = 44.dp, active = side == "lyrics")
+                    MusicButton(Icons.AutoMirrored.Rounded.QueueMusic, "Hàng chờ", accent, { side = "queue"; Prefs.musicScreen = "queue" }, size = 44.dp, active = side == "queue")
+                    MusicButton(Icons.Rounded.Album, "Ảnh bìa", accent, { side = if (side == "art") "lyrics" else "art"; Prefs.musicScreen = side }, size = 44.dp, active = side == "art")
+                    MusicButton(Icons.Rounded.Videocam, "Xem video", accent, { PlayerManager.setAudioOnly(false); Nav.go(Screen.Video) }, size = 44.dp)
+                }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MusicButton(Icons.Rounded.Shuffle, "Trộn", accent, { PlayerManager.shuffleQueue(); Nav.toast.value = "Đã trộn hàng chờ" })
                     MusicButton(Icons.Rounded.SkipPrevious, "Bài trước", accent, { PlayerManager.previous() }, size = 52.dp)
@@ -232,14 +245,11 @@ fun NowPlayingScreen() {
                         { PlayerManager.togglePlay() }, Modifier.focusRequester(playFocus), size = 66.dp, primary = true)
                     MusicButton(Icons.Rounded.SkipNext, "Bài sau", accent, { PlayerManager.next() }, size = 52.dp)
                     MusicButton(if (repeat == 2) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, "Lặp", accent, { PlayerManager.cycleRepeat() }, active = repeat > 0)
+                    if (artMode) { Spacer(Modifier.width(18.dp)); secondary() }
                 }
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MusicButton(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Thích", accent, { Library.toggleFavorite(cur) }, size = 44.dp, active = fav)
-                    MusicButton(Icons.Rounded.Lyrics, "Lời", accent, { side = "lyrics"; Prefs.musicScreen = "lyrics" }, size = 44.dp, active = side == "lyrics")
-                    MusicButton(Icons.AutoMirrored.Rounded.QueueMusic, "Hàng chờ", accent, { side = "queue"; Prefs.musicScreen = "queue" }, size = 44.dp, active = side == "queue")
-                    MusicButton(Icons.Rounded.Album, "Ảnh bìa", accent, { side = "art"; Prefs.musicScreen = "art" }, size = 44.dp, active = side == "art")
-                    MusicButton(Icons.Rounded.Videocam, "Xem video", accent, { PlayerManager.setAudioOnly(false); Nav.go(Screen.Video) }, size = 44.dp)
+                if (!artMode) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { secondary() }
                 }
                 if (loading || error != null) {
                     Spacer(Modifier.height(8.dp))
@@ -341,7 +351,7 @@ private fun SeekBar(pos: Long, dur: Long, accent: Color, modifier: Modifier) {
         Row(Modifier.fillMaxWidth()) {
             Text(formatDuration(pos / 1000).ifEmpty { "0:00" }, style = MaterialTheme.typography.labelSmall, color = C.Text2)
             Spacer(Modifier.weight(1f))
-            if (focused) Text("◄ ► tua 10 giây", style = MaterialTheme.typography.labelSmall, color = C.Text3)
+
             Spacer(Modifier.weight(1f))
             Text(formatDuration(dur / 1000), style = MaterialTheme.typography.labelSmall, color = C.Text2)
         }

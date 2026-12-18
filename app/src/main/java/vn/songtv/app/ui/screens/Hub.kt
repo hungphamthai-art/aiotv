@@ -112,7 +112,7 @@ private fun gateArt(g: Gate): List<String> = produceState(emptyList<String>(), g
         if (mine.size >= 4) { value = mine.shuffled(kotlin.random.Random(System.nanoTime())).take(8); return@produceState }
     }
     val keys = if (g.mode == Mode.CINEMA) listOf("home", "movies", "series", "anime") else listOf("youtube", "music")
-    var rows = keys.flatMap { Cache.get(it).orEmpty() }
+    var rows = keys.flatMap { (Cache.get(it) ?: Cache.stale(it)).orEmpty() }
     if (rows.isEmpty()) rows = runCatching { Media.section(g.section).also { Cache.put(g.cacheKey, it) } }.getOrNull().orEmpty()
     val pool = rows.asSequence().flatMap { it.items.asSequence() }
         .mapNotNull { if (g.mode == Mode.CINEMA) it.backdrop else it.thumb?.takeIf { _ -> it.isStream && !it.isLive } }

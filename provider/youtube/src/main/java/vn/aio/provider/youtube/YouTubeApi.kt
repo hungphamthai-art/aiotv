@@ -109,6 +109,7 @@ object YouTubeApi {
     @Volatile var refreshRound = 0
     /** The latest personal suggestions (for the player's "up next" mix). */
     @Volatile var lastForYou: List<Item> = emptyList()
+    @Volatile var lastDiscovery: List<Item> = emptyList()
     private val shownForYou = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
 
     suspend fun forYouVideos(liked: List<Item>, watchedHere: List<Item> = emptyList()): List<Row> = coroutineScope {
@@ -139,15 +140,29 @@ object YouTubeApi {
         lists.forEach { (s, _, l) -> l.forEach { seedOf.putIfAbsent(it.key, s.title) } }
         val pool = Recommender.blend(lists.map { Recommender.Seeded(it.third, it.second) }, exclude, favs, limit = 200, perChannel = 6)
         val cands = pool.mapIndexed { i, it -> vn.aio.core.data.Ranker.Candidate(it, 1.0 - i / pool.size.coerceAtLeast(1).toDouble(), seedOf[it.key]) }
-        val ranked = vn.aio.core.data.Ranker.rank(cands, limit = 64, perChannel = 2, discoveryShare = 0.18, exclude = exclude)
+        val ranked = vn.aio.core.data.Ranker.rank(cands, limit = 96, perChannel = 3, discoveryShare = 0.18, exclude = exclude)
         val main = ranked.filter { !it.discovery }.map { it.item }
         val discovery = ranked.filter { it.discovery }.map { it.item }
-        lastForYou = main
+        lastForYou = main; lastDiscovery = discovery
         synchronized(shownForYou) { ranked.forEach { v -> shownForYou += v.item.key }; while (shownForYou.size > 1500) shownForYou.remove(shownForYou.first()) }
         val rows = mutableListOf<Row>()
-        val names = listOf("Dành riêng cho bạn", "Có thể bạn sẽ thích", "Đề xuất mới")
-        main.chunked(16).filter { it.size >= 6 }.take(3).forEachIndexed { i, part ->
-            rows += Row(names[i], part, big = i == 0, id = "youtube:foryou" + (if (i == 0) "" else ":$i"), source = "youtube")
+        // "Dành riêng cho bạn": a mixed row, then one row per topic the viewer watches most (so
+        // several of their interests show at once), then the rest.
+        val first = main.take(24)
+        rows += Row("Dành riêng cho bạn", first, big = true, id = "youtube:foryou", source = "youtube")
+        val rest = main.drop(24).toMutableList()
+        val topics = vn.aio.core.data.Interests.topTopics(12).map { it.first }
+        var made = 0
+        for (t in topics) {
+            if (made >= 3) break
+            val inTopic = rest.filter { t in vn.aio.core.data.Interests.tokens(it.title) }
+            if (inTopic.size < 6) continue
+            rest.removeAll(inTopic.toSet())
+            rows += Row("Dành riêng cho bạn · ${t.replaceFirstChar { it.uppercase() }}", inTopic.take(24), id = "youtube:foryou:t$made", source = "youtube")
+            made++
+        }
+        rest.chunked(26).filter { it.size >= 6 }.take(2).forEachIndexed { i, part ->
+            rows += Row(if (i == 0) "Có thể bạn sẽ thích" else "Đề xuất mới", part, id = "youtube:foryou:${i + 1}", source = "youtube")
         }
         if (discovery.size >= 5) rows += Row("Khám phá nội dung mới", discovery, id = "youtube:foryou:discover", source = "youtube")
         // Topic rows like the YouTube app: "<kênh> và các chủ đề khác", one per seed, no repeats.
@@ -156,7 +171,7 @@ object YouTubeApi {
         lists.filter { it.third.isNotEmpty() && it.first.author.isNotBlank() }.forEach { (s, _, l) ->
             val name = s.author.removeSuffix(" - Topic").trim()
             if (!seenAuthors.add(name.lowercase())) return@forEach
-            val items = l.filter { it.key !in exclude && it.key !in used }.take(20)
+            val items = l.filter { it.key !in exclude && it.key !in used }.take(30)
             if (items.size >= 5) { used += items.map { it.key }; rows += Row("$name và các chủ đề khác", items, id = "youtube:topic:${s.key}", source = "youtube") }
         }
         rows.filter { it.items.size >= 4 }

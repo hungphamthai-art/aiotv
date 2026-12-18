@@ -249,7 +249,11 @@ class MainActivity : ComponentActivity() {
 @androidx.compose.runtime.Composable
 private fun AppContent(onExit: () -> Unit) {
     val top = Nav.top
-    BackHandler(enabled = Nav.menuFor.value == null) { if (!Nav.back()) onExit() }
+    BackHandler(enabled = Nav.menuFor.value == null) {
+        // On a tab page, Back from the rows goes up to the tabs first; Back again leaves.
+        if (Nav.stack.size == 1 && top.isTab && vn.songtv.app.ui.Chrome.backToTabs()) return@BackHandler
+        if (!Nav.back()) onExit()
+    }
 
     // Gateway ⇄ area: the chosen world zooms in (and back out) instead of a hard cut.
     val atHub = top == Screen.Hub
