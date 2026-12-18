@@ -1,5 +1,16 @@
 package vn.songtv.app.ui.screens
 
+import androidx.compose.foundation.border
+import vn.aio.core.designsystem.RoundIcon
+import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import kotlinx.coroutines.launch
 import vn.aio.core.designsystem.*
 import vn.aio.core.data.Media
@@ -129,10 +140,16 @@ fun VideoScreen() {
     val segment by PlayerManager.activeSegment.collectAsState()
     val quality by PlayerManager.qualityLabel.collectAsState()
     val resize by PlayerManager.resizeMode.collectAsState()
-    var controls by remember { mutableStateOf(false) }
-    var panel by remember { mutableStateOf(false) }
-    /** false = the quick bar (one row of buttons, video stays visible); true = full panel with up next. */
-    var panelFull by remember { mutableStateOf(false) }
+    /**
+     * 0 = video only; 1 = minimal controls (time bar, buttons under it); 2 = detailed options
+     * (audio, quality…); 3 = what's next, with the videos/episodes watched before. ▼ goes one level
+     * deeper, ▲ one level back.
+     */
+    var level by remember { mutableIntStateOf(0) }
+    var seekFocus by remember { mutableStateOf(false) }
+    var lastKey by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val controls = level > 0
+    val panel = level >= 2
     /** "subs" = Phụ đề & âm thanh, "sources" = Nguồn phát, null = closed */
     var drawer by remember { mutableStateOf<String?>(null) }
     val subMsg by vn.songtv.app.player.Subs.message.collectAsState()
@@ -142,20 +159,13 @@ fun VideoScreen() {
     val view = remember {
         PlayerView(ctx).apply {
             player = PlayerManager.player
-            useController = true
-            controllerShowTimeoutMs = 3500
-            controllerAutoShow = true
+            // Our own Compose controls (levels 1–3) replace Media3's controller.
+            useController = false
             setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-            setShowNextButton(true)
-            setShowPreviousButton(true)
-            setShowSubtitleButton(true)
-            setShowFastForwardButton(true)
-            setShowRewindButton(true)
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
             setShutterBackgroundColor(android.graphics.Color.BLACK)
             isFocusable = true
             isFocusableInTouchMode = true
-            setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v -> controls = v == View.VISIBLE })
         }
     }
 
@@ -194,20 +204,22 @@ fun VideoScreen() {
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { PlayerManager.playUpNextNow(); return@handler true }
                 KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> { PlayerManager.cancelUpNext(); return@handler true }
             }
-            // Quick bar open: Down again expands it to the full panel (up next, all options).
-            if (panel) return@handler if (!panelFull && e.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) { panelFull = true; true } else false
+            lastKey = System.currentTimeMillis()
+            // Controls open: the levels handle the keys themselves (▲▼ between levels, Back closes).
+            if (level > 0) return@handler when (e.keyCode) {
+                KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_CHANNEL_UP -> { PlayerManager.next(); true }
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_CHANNEL_DOWN -> { PlayerManager.previous(); true }
+                else -> false
+            }
             when (e.keyCode) {
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER ->
-                    if (PlayerManager.activeSegment.value != null && !controls) { PlayerManager.skipActiveSegment(); true } else false
-                // Up = what's next (thumbnails, full titles); Down = actions. Works with or without the controls.
-                // Up / Down = the quick bar; press Down once more for the full panel.
-                KeyEvent.KEYCODE_DPAD_UP -> { view.hideController(); panelFull = false; panel = true; true }
-                KeyEvent.KEYCODE_DPAD_DOWN -> if (!controls) { panelFull = false; panel = true; true } else false
-                KeyEvent.KEYCODE_DPAD_LEFT -> if (!controls) { PlayerManager.exo.seekBack(); view.showController(); true } else false
-                KeyEvent.KEYCODE_DPAD_RIGHT -> if (!controls) { PlayerManager.exo.seekForward(); view.showController(); true } else false
-                KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> { panelFull = true; panel = true; true }
+                    if (PlayerManager.activeSegment.value != null) { PlayerManager.skipActiveSegment(); true }
+                    else { PlayerManager.togglePlay(); seekFocus = false; level = 1; true }
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> { seekFocus = false; level = 1; true }
+                KeyEvent.KEYCODE_DPAD_LEFT -> { PlayerManager.exo.seekBack(); seekFocus = true; level = 1; true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { PlayerManager.exo.seekForward(); seekFocus = true; level = 1; true }
+                KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> { level = 2; true }
                 KeyEvent.KEYCODE_CAPTIONS -> { drawer = "subs"; true }
-                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> if (controls) { view.hideController(); true } else false
                 KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_CHANNEL_UP -> { PlayerManager.next(); true }
                 KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_CHANNEL_DOWN -> { PlayerManager.previous(); true }
                 else -> false
@@ -216,8 +228,12 @@ fun VideoScreen() {
         onDispose { KeyHub.handler = null }
     }
 
-    LaunchedEffect(panel, drawer) { if (!panel && drawer == null) { delay(50); view.requestFocus() } }
-    BackHandler(panel && drawer == null) { panel = false }
+    LaunchedEffect(level, drawer) { if (level == 0 && drawer == null) { delay(50); view.requestFocus() } }
+    // The minimal controls hide by themselves after a few seconds without a key (while playing).
+    LaunchedEffect(level, lastKey) {
+        if (level == 1) { delay(5000); if (PlayerManager.exo.isPlaying && drawer == null) level = 0 }
+    }
+    BackHandler(level > 0 && drawer == null) { level = 0 }
     BackHandler(drawer != null) { drawer = null }
 
     // Embedded subtitles (rendered by Media3) follow the same size/background settings.
@@ -239,19 +255,14 @@ fun VideoScreen() {
         SubtitleOverlay(Modifier.align(Alignment.BottomCenter).padding(bottom = if (controls) 130.dp else 46.dp))
         TechInfoOverlay(Modifier.align(Alignment.TopEnd).padding(top = 28.dp, end = 32.dp))
 
-        // Title while controls are visible
-        AnimatedVisibility(controls && !panel, enter = fadeIn(), exit = fadeOut()) {
-            Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))) {
-                Column(Modifier.padding(start = 48.dp, top = 32.dp, end = 48.dp, bottom = 48.dp)) {
-                    Text(item?.title ?: "", style = MaterialTheme.typography.headlineSmall, color = Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    Text(listOfNotNull(item?.author, quality.ifBlank { null }, "▲ Tiếp theo   ▼ Tuỳ chọn").joinToString("  •  "),
-                        style = MaterialTheme.typography.bodyMedium, color = Color(0xCCFFFFFF))
-                }
-            }
+        // Top of the minimal controls: show / episode title, then what is really playing
+        // (resolution, HDR, fps, video codec, audio codec + channels, source) and when it ends.
+        AnimatedVisibility(level == 1, enter = fadeIn(), exit = fadeOut()) {
+            PlayerTopInfo(item, quality)
         }
 
         // SponsorBlock: skip button (never skips by itself unless enabled in settings)
-        AnimatedVisibility(segment != null && !panel, Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 110.dp),
+        AnimatedVisibility(segment != null && level == 0, Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 110.dp),
             enter = fadeIn() + slideInVertically { it }, exit = fadeOut()) {
             Row(
                 Modifier.clip(RoundedCornerShape(26.dp)).background(Color.White).padding(horizontal = 22.dp, vertical = 12.dp),
@@ -277,12 +288,17 @@ fun VideoScreen() {
             }
         }
 
-        // "More" panel: actions + up next
-        AnimatedVisibility(panel && !panelFull, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
-            VideoQuickBar(item, openDrawer = { d -> panel = false; drawer = d }) { panel = false }
+        // Level 1: time bar with the transport buttons under it.
+        AnimatedVisibility(level == 1, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it / 2 } + fadeIn(), exit = fadeOut()) {
+            MiniControls(seekFocus, onKey = { lastKey = System.currentTimeMillis() }, up = { level = 0 }, down = { level = 2 })
         }
-        AnimatedVisibility(panel && panelFull, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
-            VideoPanel(item, PlayerManager.related(info), true, openDrawer = { d -> panel = false; drawer = d }) { panel = false }
+        // Level 2: detailed options (audio, subtitles, quality, speed…).
+        AnimatedVisibility(level == 2, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it / 2 } + fadeIn(), exit = fadeOut()) {
+            VideoOptions(item, openDrawer = { d -> level = 0; drawer = d }, close = { level = 0 }, up = { level = 1 }, down = { level = 3 })
+        }
+        // Level 3: what's next, with what was watched before.
+        AnimatedVisibility(level == 3, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it / 2 } + fadeIn(), exit = fadeOut()) {
+            VideoPanel(item, PlayerManager.related(info), close = { level = 0 }, up = { level = 2 })
         }
         // "Tập tiếp theo sau 10 giây": thumbnail, title, countdown ring.
         val upNext by PlayerManager.upNext.collectAsState()
@@ -317,23 +333,33 @@ fun VideoScreen() {
 
 @UnstableApi
 @Composable
-private fun VideoPanel(item: Item?, related: List<Item>, focusNext: Boolean, openDrawer: (String) -> Unit, close: () -> Unit) {
-    val first = remember { FocusRequester() }
+private fun VideoPanel(item: Item?, related: List<Item>, close: () -> Unit, up: () -> Unit) {
     val nextFocus = remember { FocusRequester() }
-    // YouTube: what YouTube lists next. Series: every episode of the season (earlier ones too),
-    // the current one marked, focus on the next one.
-    val season = remember(item) { if (related.isEmpty()) PlayerManager.seasonEpisodes() else emptyList<Item>() to -1 }
-    val upNext = related.ifEmpty { season.first }
-    val curIdx = season.second
-    val focusIdx = if (related.isNotEmpty()) 0 else (curIdx + 1).coerceAtMost(upNext.lastIndex).coerceAtLeast(0)
-    val rowState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = (focusIdx - 1).coerceAtLeast(0))
-    LaunchedEffect(focusNext) {
-        delay(120)
-        runCatching { if (focusNext && upNext.isNotEmpty()) nextFocus.requestFocus() else first.requestFocus() }
+    // Series: every episode of the season. Otherwise: the videos watched before in this session,
+    // then this one, then what YouTube lists next. Either way the current one is marked and focus
+    // starts on the next one, so ◄ goes back to earlier ones.
+    val season = remember(item) { PlayerManager.seasonEpisodes() }
+    val isSeason = season.first.isNotEmpty()
+    val trail by PlayerManager.trail.collectAsState()
+    val progress by Library.progress.collectAsState()
+    val (upNext, curIdx) = remember(item, related, trail, season) {
+        if (isSeason) season
+        else {
+            val before = trail.filter { it.key != item?.key }
+            val keys = before.map { it.key }.toHashSet() + (item?.key ?: "")
+            (before + listOfNotNull(item) + related.filter { it.key !in keys }) to (if (item != null) before.size else -1)
+        }
     }
+    val focusIdx = (curIdx + 1).coerceAtMost(upNext.lastIndex).coerceAtLeast(0)
+    val rowState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = (focusIdx - 1).coerceAtLeast(0))
+    LaunchedEffect(Unit) { delay(120); runCatching { nextFocus.requestFocus() } }
     Column(
         Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.18f to Color(0xE608090D), 1f to C.Bg))
-            .padding(top = 44.dp)
+            .padding(top = 44.dp, bottom = 26.dp)
+            .onPreviewKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown) false
+                else when (e.key) { Key.DirectionUp -> { up(); true }; Key.DirectionDown -> true; else -> false }
+            }
     ) {
         // Full title (up to three lines), then channel and stats.
         Column(Modifier.padding(start = 48.dp, end = 48.dp)) {
@@ -344,7 +370,7 @@ private fun VideoPanel(item: Item?, related: List<Item>, focusNext: Boolean, ope
         Spacer(Modifier.height(14.dp))
         // Up next: big thumbnails with full titles, first so Up lands here.
         if (upNext.isNotEmpty()) {
-            Text(if (related.isNotEmpty()) "Tiếp theo" else "Các tập · mùa này", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            Text(if (isSeason) "Các tập · mùa này" else "Đã xem · Tiếp theo", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = C.Text, modifier = Modifier.padding(start = 48.dp, bottom = 8.dp))
             CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rememberPivot(48.dp)) {
                 androidx.compose.foundation.lazy.LazyRow(
@@ -355,24 +381,77 @@ private fun VideoPanel(item: Item?, related: List<Item>, focusNext: Boolean, ope
                     items(upNext.size, key = { i -> upNext[i].url + i }) { i ->
                         val it = upNext[i]
                         Box {
-                            YtCard(it, -1f, {
+                            val pr = progress[it.key]
+                            YtCard(it, if (i == curIdx) -1f else pr?.let { p -> if (p.dur > 0) (p.pos.toFloat() / p.dur).coerceIn(0f, 1f) else -1f } ?: -1f, {
                                 close()
-                                if (related.isNotEmpty()) PlayerManager.playOne(it, audio = false) else if (i != curIdx) PlayerManager.playEpisode(it)
+                                if (i != curIdx) { if (isSeason) PlayerManager.playEpisode(it) else PlayerManager.playOne(it, audio = false) }
                             }, { Nav.menuFor.value = it }, if (i == focusIdx) Modifier.focusRequester(nextFocus) else Modifier)
-                            if (related.isEmpty() && i == curIdx) Text("Đang xem", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = Color.White,
+                            if (i == curIdx) Text("Đang xem", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = Color.White,
                                 modifier = Modifier.padding(8.dp).background(C.Accent, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(12.dp))
-        }
-        Column(Modifier.padding(start = 48.dp, end = 48.dp, bottom = 22.dp)) {
-            Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ActionPills(item, Modifier.focusRequester(first), close)
+            Text("▲ Tuỳ chọn", style = MaterialTheme.typography.labelMedium, color = C.Text3, modifier = Modifier.padding(start = 48.dp, top = 8.dp))
+        } else Text("Chưa có video tiếp theo  •  ▲ Tuỳ chọn", style = MaterialTheme.typography.bodyMedium, color = C.Text2, modifier = Modifier.padding(start = 48.dp).focusRequester(nextFocus).focusable())
+    }
+}
+
+@UnstableApi
+@Composable
+private fun PlayerTopInfo(item: Item?, quality: String) {
+    val F = vn.songtv.app.player.Formats
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { delay(2000); tick++ } }
+    val v = remember(tick) { PlayerManager.exo.videoFormat }
+    val a = remember(tick) { PlayerManager.exo.audioFormat }
+    val title = item?.title ?: ""
+    // "Better Call Saul · S5:E3 The Guy for This" → show name big, episode under it.
+    val show = title.substringBefore(" · ")
+    val episode = title.substringAfter(" · ", "")
+    val res = v?.let { if (it.height >= 2000 || it.width >= 3800) "4K" else if (it.height >= 1400) "1440p" else if (it.height >= 1000) "1080p" else if (it.height > 0) "${it.height}p" else null }
+    val hdr = v?.let { F.hdr(it) }?.takeIf { it.isNotBlank() }
+    val badges = listOfNotNull(res, hdr)
+    val details = listOfNotNull(
+        v?.frameRate?.takeIf { it > 0 }?.let { if (kotlin.math.abs(it - Math.round(it)) < 0.01f) "${Math.round(it)} fps" else "%.3f fps".format(it) },
+        v?.let { F.codec(it.sampleMimeType) }?.takeIf { it.isNotBlank() },
+        a?.let { listOf(F.codec(it.sampleMimeType), F.channels(it.channelCount)).filter { x -> x.isNotBlank() }.joinToString(" ") }?.takeIf { it.isNotBlank() },
+        quality.ifBlank { null },
+    )
+    val dur = PlayerManager.exo.duration
+    val endsAt = remember(tick) {
+        if (dur > 0) java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+            .format(java.util.Date(System.currentTimeMillis() + ((dur - PlayerManager.exo.currentPosition).coerceAtLeast(0) / PlayerManager.exo.playbackParameters.speed.coerceAtLeast(0.1f)).toLong()))
+        else null
+    }
+    val clock = remember(tick) { java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date()) }
+    val shadow = androidx.compose.ui.graphics.Shadow(Color(0x99000000), blurRadius = 10f)
+    Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xD9000000), Color(0x66000000), Color.Transparent)))) {
+        Row(Modifier.padding(start = 48.dp, top = 30.dp, end = 48.dp, bottom = 56.dp), verticalAlignment = Alignment.Top) {
+            // accent bar
+            Box(Modifier.padding(top = 6.dp).width(4.dp).height(if (episode.isNotEmpty()) 58.dp else 34.dp).clip(RoundedCornerShape(2.dp)).background(C.brand))
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(show, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.2).sp, shadow = shadow),
+                    color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (episode.isNotEmpty()) Text(episode, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium, shadow = shadow),
+                    color = Color(0xFFD8D8E0), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    badges.forEach { b ->
+                        Text(b, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = Color.White,
+                            modifier = Modifier.border(1.dp, Color(0x99FFFFFF), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp))
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(details.joinToString("  ·  "), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium, shadow = shadow),
+                        color = Color(0xFFB9B9C6), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
-            Spacer(Modifier.height(10.dp))
-            PlayerOptionsRow(openDrawer)
+            Spacer(Modifier.width(24.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Text(clock, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold, shadow = shadow), color = Color.White)
+                if (endsAt != null) Text("Kết thúc lúc $endsAt", style = MaterialTheme.typography.labelMedium.copy(shadow = shadow), color = Color(0xFFB9B9C6))
+            }
         }
     }
 }
@@ -413,28 +492,142 @@ private fun ActionPills(item: Item?, firstModifier: Modifier, close: () -> Unit)
 }
 
 /**
- * Quick bar (Up / Down while watching): one line of title and one row of buttons at the bottom,
- * so most of the video stays visible. Down once more opens the full panel with what's next.
+ * Level 2: full title, then two rows — actions (Thích, Chỉ nghe, Theo dõi, chất lượng, tốc độ) and
+ * player options (phụ đề, âm thanh, hình ảnh…). ▲ on the first row goes back to the time bar,
+ * ▼ on the last row shows what's next.
  */
 @UnstableApi
 @Composable
-private fun VideoQuickBar(item: Item?, openDrawer: (String) -> Unit, close: () -> Unit) {
+private fun VideoOptions(item: Item?, openDrawer: (String) -> Unit, close: () -> Unit, up: () -> Unit, down: () -> Unit) {
     val first = remember { FocusRequester() }
+    var row by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { delay(100); runCatching { first.requestFocus() } }
     Column(
-        Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.45f to Color(0xCC08090D), 1f to Color(0xF208090D)))
-            .padding(start = 48.dp, end = 48.dp, top = 40.dp, bottom = 22.dp)
+        Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to Color(0xD908090D), 1f to Color(0xF508090D)))
+            .padding(start = 48.dp, end = 48.dp, top = 48.dp, bottom = 26.dp)
+            .onPreviewKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown) false
+                else when (e.key) {
+                    Key.DirectionUp -> if (row == 0) { up(); true } else false
+                    Key.DirectionDown -> if (row == 1) { down(); true } else false
+                    else -> false
+                }
+            }
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(item?.title ?: "", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = Color.White,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(16.dp))
-            Text("▼ Tiếp theo & thêm tuỳ chọn", style = MaterialTheme.typography.labelMedium, color = C.Text3)
+        Text(item?.title ?: "", style = MaterialTheme.typography.headlineSmall.copy(lineHeight = 30.sp), color = C.Text, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(4.dp))
+        Text(item?.subtitle() ?: "", style = MaterialTheme.typography.bodyMedium, color = C.Text2, maxLines = 1)
+        Spacer(Modifier.height(14.dp))
+        Text("PHÁT", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp), color = C.Text3)
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.onFocusChanged { if (it.hasFocus) row = 0 }.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ActionPills(item, Modifier.focusRequester(first), close)
+            var auto by remember { mutableStateOf(Prefs.autoplay) }
+            Pill(if (auto) "Tự phát tiếp: Bật" else "Tự phát tiếp: Tắt", { Prefs.autoplay = !Prefs.autoplay; auto = Prefs.autoplay },
+                icon = Icons.Rounded.SkipNext, selected = auto)
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("ÂM THANH · PHỤ ĐỀ · HÌNH ẢNH", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp), color = C.Text3)
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.onFocusChanged { if (it.hasFocus) row = 1 }.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            PlayerOptionPills(openDrawer)
         }
         Spacer(Modifier.height(10.dp))
-        Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ActionPills(item, Modifier.focusRequester(first), close)
-            PlayerOptionPills(openDrawer)
+        Text("▲ Thanh thời gian   ▼ Tiếp theo & đã xem", style = MaterialTheme.typography.labelMedium, color = C.Text3)
+    }
+}
+
+/**
+ * Level 1: the time bar, and under it ⏮ ⟲10 ⏯ ⟳10 ⏭. On the time bar ◄ ► seek 10 s.
+ * ▲ on the time bar hides everything, ▼ on the buttons opens the detailed options.
+ */
+@UnstableApi
+@Composable
+private fun MiniControls(focusSeek: Boolean, onKey: () -> Unit, up: () -> Unit, down: () -> Unit) {
+    val seekF = remember { FocusRequester() }
+    val playF = remember { FocusRequester() }
+    var row by remember { mutableIntStateOf(if (focusSeek) 0 else 1) }
+    var pos by remember { mutableLongStateOf(PlayerManager.exo.currentPosition) }
+    var dur by remember { mutableLongStateOf(PlayerManager.exo.duration.coerceAtLeast(0)) }
+    var buf by remember { mutableLongStateOf(PlayerManager.exo.bufferedPosition) }
+    val playing by PlayerManager.isPlaying.collectAsState()
+    var seekFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(80); runCatching { if (focusSeek) seekF.requestFocus() else playF.requestFocus() }
+        while (true) {
+            val e = PlayerManager.exo
+            pos = e.currentPosition; dur = e.duration.coerceAtLeast(0); buf = e.bufferedPosition
+            delay(250)
+        }
+    }
+    Column(
+        Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.4f to Color(0xB3000000), 1f to Color(0xE6000000)))
+            .padding(start = 48.dp, end = 48.dp, top = 60.dp, bottom = 24.dp)
+            .onPreviewKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                onKey()
+                when (e.key) {
+                    Key.DirectionUp -> if (row == 0) { up(); true } else false
+                    Key.DirectionDown -> if (row == 1) { down(); true } else false
+                    else -> false
+                }
+            }
+    ) {
+        // Time bar (focusable: ◄ ► seek, OK play/pause), the time right beside it: "12:35 / 24:10".
+        Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.weight(1f).height(28.dp)
+                .focusRequester(seekF)
+                .onFocusChanged { seekFocused = it.isFocused; if (it.isFocused) row = 0 }
+                .onPreviewKeyEvent { e ->
+                    if (e.type != KeyEventType.KeyDown) false
+                    else when (e.key) {
+                        Key.DirectionLeft -> { PlayerManager.exo.seekBack(); pos = PlayerManager.exo.currentPosition; true }
+                        Key.DirectionRight -> { PlayerManager.exo.seekForward(); pos = PlayerManager.exo.currentPosition; true }
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { PlayerManager.togglePlay(); true }
+                        else -> false
+                    }
+                }
+                .focusable(),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            val f = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
+            val b = if (dur > 0) (buf.toFloat() / dur).coerceIn(0f, 1f) else 0f
+            val h = if (seekFocused) 8.dp else 5.dp
+            Box(Modifier.fillMaxWidth().height(h).clip(RoundedCornerShape(4.dp)).background(Color(0x33FFFFFF))) {
+                Box(Modifier.fillMaxWidth(b).fillMaxHeight().background(Color(0x40FFFFFF)))
+                Box(Modifier.fillMaxWidth(f).fillMaxHeight().background(C.brand))
+            }
+            // Thumb
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val d = if (seekFocused) 18.dp else 12.dp
+                Box(Modifier.padding(start = (maxWidth - d) * f).size(d).clip(androidx.compose.foundation.shape.CircleShape).background(Color.White))
+            }
+        }
+        Spacer(Modifier.width(18.dp))
+        Text(
+            (formatDuration(pos / 1000).ifEmpty { "0:00" }) + (if (dur > 0) " / " + formatDuration(dur / 1000) else ""),
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium), color = Color(0xFFE8E8EE),
+        )
+        }
+        Spacer(Modifier.height(10.dp))
+        // Buttons at the bottom left, the time right next to them (never in the middle of the picture).
+        Row(
+            Modifier.fillMaxWidth().onFocusChanged { if (it.hasFocus) row = 1 },
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // Left: ⟲10  ⏯  ⟳10 — the main controls, compact.
+            RoundIcon(Icons.Rounded.Replay10, { PlayerManager.exo.seekBack(); pos = PlayerManager.exo.currentPosition }, size = 44.dp)
+            RoundIcon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, { PlayerManager.togglePlay() }, Modifier.focusRequester(playF), size = 50.dp, big = true)
+            RoundIcon(Icons.Rounded.Forward10, { PlayerManager.exo.seekForward(); pos = PlayerManager.exo.currentPosition }, size = 44.dp)
+            Spacer(Modifier.width(14.dp))
+            Text(if (seekFocused) "◄ ► tua 10 giây" else "▼ Tuỳ chọn", style = MaterialTheme.typography.labelMedium, color = C.Text3)
+            Spacer(Modifier.weight(1f))
+            // Right: previous / next (episode for series, video otherwise).
+            val series = remember(PlayerManager.current.collectAsState().value) { PlayerManager.seasonEpisodes().first.isNotEmpty() }
+            Pill(if (series) "Tập trước" else "Trước", { PlayerManager.previous() }, icon = Icons.Rounded.SkipPrevious)
+            Pill(if (series) "Tập tiếp" else "Tiếp", { PlayerManager.next() }, icon = Icons.Rounded.SkipNext)
         }
     }
 }

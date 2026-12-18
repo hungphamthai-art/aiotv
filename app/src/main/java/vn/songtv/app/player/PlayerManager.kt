@@ -51,6 +51,8 @@ object PlayerManager {
 
     val queue = MutableStateFlow<List<Item>>(emptyList())
     val index = MutableStateFlow(-1)
+    /** Videos watched in this session, oldest first (the player's ▼▼▼ row lets you go back to them). */
+    val trail = MutableStateFlow<List<Item>>(emptyList())
     val current = MutableStateFlow<Item?>(null)
     val info = MutableStateFlow<StreamInfo?>(null)
     val audioOnly = MutableStateFlow(false)
@@ -423,6 +425,7 @@ object PlayerManager {
         loadJob?.cancel()
         current.value = item
         recordWatch(item)
+        if (!audioOnly.value) trail.value = (trail.value.filter { it.key != item.key } + item).takeLast(30)
         error.value = null
         loading.value = true
         segments.value = emptyList(); activeSegment.value = null; skippedOnce.clear()

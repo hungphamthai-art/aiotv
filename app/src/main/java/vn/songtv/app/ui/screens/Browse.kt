@@ -1,5 +1,7 @@
 package vn.songtv.app.ui.screens
 
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import vn.songtv.app.data.Prefs
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.runtime.DisposableEffect
@@ -179,7 +181,7 @@ private fun HeroBrowse(rows: List<DataRow>, progressRowTitle: String?) {
     LaunchedEffect(hero.atTop, hero.item?.key, hero.trailerPlaying) {
         // Never cut a trailer: rotate only when none is playing (after it ends, 9 s later).
         if (!hero.atTop || featured.size < 2 || hero.trailerPlaying) return@LaunchedEffect
-        delay(if (Prefs.heroTrailer && hero.trailerStatus == null) 14_000 else 9_000)
+        delay(if (Prefs.heroTrailer) 14_000 else 9_000)
         val i = featured.indexOfFirst { it.key == hero.item?.key }
         hero.item = featured[(i + 1) % featured.size]
     }
@@ -193,7 +195,7 @@ private fun HeroBrowse(rows: List<DataRow>, progressRowTitle: String?) {
         }
     }
 
-    // Hero slots have FIXED heights (see HeroInfo): description ends at 216 dp, buttons at 268 dp.
+    // Hero slots have FIXED heights (see HeroInfo): buttons end at 264 dp.
     val rowsTop by animateDpAsState(if (hero.atTop) 288.dp else 232.dp, tween(320), label = "rows")
     // Vertical movement is driven by ONE explicit scroll to the focused row (row title 24 dp below
     // the hero edge). The default bring-into-view is switched off for the column: it fired twice
@@ -219,9 +221,12 @@ private fun HeroBrowse(rows: List<DataRow>, progressRowTitle: String?) {
         Box(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }) {
             HeroBackdrop(hero)
         }
-        val trailerOn = HeroTrailer(hero)
+        HeroTrailer(hero)
         HeroInfo(hero, playFocus)
-        HeroCorner(hero, trailerOn, Modifier.align(Alignment.TopEnd).padding(top = rowsTop - 46.dp, end = 48.dp))
+        // Right side: bottom of the block sits just above the rows.
+        Box(Modifier.fillMaxWidth().height(rowsTop - 22.dp).padding(end = 48.dp), contentAlignment = Alignment.BottomEnd) {
+            HeroCorner(hero, Modifier)
+        }
         Box(
             Modifier.fillMaxSize()
                 .offset { IntOffset(0, rowsTop.roundToPx()) }
@@ -266,54 +271,59 @@ private fun HeroTrailer(hero: HeroState): Boolean {
     // Never over music that is playing (the trailer is muted, but two players would compete).
     val musicOn = PlayerManager.audioOnly.collectAsState().value && PlayerManager.isPlaying.collectAsState().value
     val enabled = Prefs.heroTrailer && !musicOn
-    // "Mượt nhất" keeps trailers but at 480p (lighter to decode next to the UI).
-    val maxH = if (vn.aio.core.designsystem.Motion.level == 3) 480 else 720
+    // Always the best the trailer offers (up to 4K).
+    val maxH = 2160
     val player = remember {
         androidx.media3.exoplayer.ExoPlayer.Builder(ctx).build().apply { volume = 0f; repeatMode = androidx.media3.common.Player.REPEAT_MODE_OFF }
     }
-    var fallback by remember { mutableStateOf<(() -> Unit)?>(null) }
+    // Outcome of the current attempt: true = first frame shown, false = player error.
+    val outcome = remember { mutableStateOf<kotlinx.coroutines.CompletableDeferred<Boolean>?>(null) }
     DisposableEffect(Unit) {
         val l = object : androidx.media3.common.Player.Listener {
-            override fun onRenderedFirstFrame() { showing = true; hero.trailerStatus = null }
+            override fun onRenderedFirstFrame() { showing = true; outcome.value?.complete(true) }
             override fun onPlaybackStateChanged(state: Int) { if (state == androidx.media3.common.Player.STATE_ENDED) showing = false }
-            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                showing = false
-                // First try failed (adaptive streams): one retry with the plain muxed stream.
-                val f = fallback; fallback = null
-                if (f != null) f() else hero.trailerStatus = "Không phát được trailer (${error.errorCodeName.removePrefix("ERROR_CODE_").lowercase()})"
-            }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) { showing = false; outcome.value?.complete(false) }
         }
         player.addListener(l)
         onDispose { player.removeListener(l); player.release(); hero.trailerPlaying = false }
     }
     LaunchedEffect(item?.key, enabled) {
-        showing = false; fallback = null
+        showing = false
         player.stop(); player.clearMediaItems()
-        hero.trailerStatus = when {
-            !Prefs.heroTrailer -> null
-            musicOn -> "Trailer tạm tắt khi đang nghe nhạc"
-            else -> null
-        }
+        hero.trailerStatus = null
         if (!enabled || item == null || !item.isTitle) return@LaunchedEffect
         delay(2000)
-        hero.trailerStatus = "Đang tải trailer…"
-        // Catalog entries rarely carry the trailer; the title's details (Cinemeta meta) usually do.
-        val yt = item.trailerYt ?: runCatching { Media.details(item).let { d -> d.item.trailerYt ?: d.trailers.firstOrNull() } }.getOrNull()
-        if (yt == null) { hero.trailerStatus = null; return@LaunchedEffect }
-        val si = runCatching { vn.aio.provider.youtube.YouTubeApi.stream("https://www.youtube.com/watch?v=$yt") }
-            .getOrElse { e -> hero.trailerStatus = "Không tải được trailer: ${e.message?.take(60) ?: "lỗi mạng"}"; return@LaunchedEffect }
-        val md = androidx.media3.common.MediaItem.Builder().setMediaId(yt).build()
-        val playMuxed = {
-            val src = vn.songtv.app.player.Resolver.muxedSource(si, md)
-            if (src != null) { player.setMediaSource(src); player.prepare(); player.playWhenReady = true }
-            else hero.trailerStatus = "Trailer không có luồng phát phù hợp"
+        // Silent: tries every trailer the title lists, then a YouTube search ("<tên> <năm> trailer");
+        // a trailer that YouTube blocks or removed just moves on to the next one. Nothing is shown
+        // on screen while trying — the backdrop stays until a trailer really plays.
+        val tried = HashSet<String>()
+        suspend fun attempt(yt: String): Boolean {
+            if (!tried.add(yt)) return false
+            val si = runCatching { vn.aio.provider.youtube.YouTubeApi.stream("https://www.youtube.com/watch?v=$yt") }.getOrNull() ?: return false
+            val md = androidx.media3.common.MediaItem.Builder().setMediaId(yt).build()
+            val sources = listOfNotNull(
+                runCatching { vn.songtv.app.player.Resolver.build(si, false, maxH, md).source }.getOrNull(),
+                runCatching { vn.songtv.app.player.Resolver.muxedSource(si, md) }.getOrNull(),
+            )
+            for (src in sources) {
+                val d = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                outcome.value = d
+                player.setMediaSource(src); player.prepare(); player.playWhenReady = true
+                val ok = kotlinx.coroutines.withTimeoutOrNull(20_000) { d.await() } ?: false
+                if (ok) return true
+                player.stop(); player.clearMediaItems()
+            }
+            return false
         }
-        runCatching {
-            val choice = vn.songtv.app.player.Resolver.build(si, false, maxH, md)
-            fallback = playMuxed
-            player.setMediaSource(choice.source)
-            player.prepare(); player.playWhenReady = true
-        }.onFailure { playMuxed() }
+        val listed = buildList {
+            item.trailerYt?.let { add(it) }
+            runCatching { Media.details(item) }.getOrNull()?.let { d -> d.item.trailerYt?.let { add(it) }; addAll(d.trailers) }
+        }.distinct()
+        for (yt in listed) if (attempt(yt)) return@LaunchedEffect
+        val q = listOfNotNull(item.title, item.year, "trailer").joinToString(" ")
+        val found = runCatching { vn.aio.provider.youtube.YouTubeApi.search(q).items }.getOrDefault(emptyList())
+            .filter { it.kind == Kind.VIDEO && it.duration in 30..600 }.mapNotNull { it.videoId }.take(3)
+        for (yt in found) if (attempt(yt)) return@LaunchedEffect
     }
     val alpha by animateFloatAsState(if (showing) 1f else 0f, tween(700), label = "trailer")
     if (Prefs.heroTrailer) androidx.compose.ui.viewinterop.AndroidView(
@@ -373,27 +383,28 @@ private fun HeroInfo(hero: HeroState, playFocus: FocusRequester) {
     val buttonsAlpha by animateFloatAsState(if (hero.atTop) 1f else 0f, tween(260), label = "btn")
     val favs by Library.watchlist.collectAsState()
     val inList = favs.any { it.key == item.key }
-    // Compact hero (v1.7): 72 top + 60 title + 8 + 26 chips + 8 + 42 description (2 lines) + 12 + 40 buttons.
-    Column(Modifier.padding(start = 48.dp, top = 72.dp).width(460.dp)) {
-        Box(Modifier.fillMaxWidth().height(60.dp), contentAlignment = Alignment.BottomStart) {
-            var logoOk by remember(item.logo) { mutableStateOf(item.logo != null) }
-            if (item.isTitle && item.logo != null && logoOk) {
-                AsyncImage(
-                    model = item.logo, contentDescription = item.title,
-                    contentScale = ContentScale.Fit, alignment = Alignment.BottomStart,
-                    onError = { logoOk = false },
-                    modifier = Modifier.fillMaxSize().padding(end = 120.dp),
-                )
-            } else {
-                Text(
-                    item.title,
-                    style = MaterialTheme.typography.headlineMedium.copy(fontSize = 26.sp, lineHeight = 30.sp, fontWeight = FontWeight.Black),
-                    color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
-            }
+    // Compact hero: 64 top + 68 title/logo + 8 + 22 meta line + 8 + 42 description (2 lines) + 12 + 40 buttons = 264.
+    Column(Modifier.padding(start = 48.dp, top = 64.dp).width(480.dp)) {
+        Box(Modifier.fillMaxWidth().height(68.dp), contentAlignment = Alignment.BottomStart) {
+            // The name is always readable: the title text shows until the logo has really loaded.
+            var logoLoaded by remember(item.logo) { mutableStateOf(false) }
+            if (item.isTitle && item.logo != null) AsyncImage(
+                model = item.logo, contentDescription = item.title,
+                contentScale = ContentScale.Fit, alignment = Alignment.BottomStart,
+                onSuccess = { logoLoaded = true }, onError = { logoLoaded = false },
+                modifier = Modifier.fillMaxSize().padding(end = 100.dp),
+            )
+            if (!logoLoaded) Text(
+                item.title,
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.3).sp,
+                    shadow = androidx.compose.ui.graphics.Shadow(Color(0x99000000), blurRadius = 12f),
+                ),
+                color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
         }
         Spacer(Modifier.height(8.dp))
-        Box(Modifier.height(26.dp), contentAlignment = Alignment.CenterStart) { MetaChips(item) }
+        Box(Modifier.height(22.dp), contentAlignment = Alignment.CenterStart) { MetaLine(item) }
         Spacer(Modifier.height(8.dp))
         val desc = when {
             item.isTitle -> item.description
@@ -406,8 +417,8 @@ private fun HeroInfo(hero: HeroState, playFocus: FocusRequester) {
         }
         Box(Modifier.fillMaxWidth().height(42.dp), contentAlignment = Alignment.TopStart) {
             if (!desc.isNullOrBlank()) Text(
-                desc, style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
-                color = Color(0xD9FFFFFF), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                desc, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
+                color = Color(0xCCFFFFFF), maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(Modifier.height(12.dp))
@@ -463,6 +474,33 @@ private fun Chip(text: String, tint: Color) {
     )
 }
 
+/**
+ * Netflix-style metadata line: one neutral colour, separated by dots — "2013 • Phim bộ • 24 phút •
+ * Hành động". Only "HD"/"Trực tiếp" get a thin outline badge.
+ */
+@Composable
+private fun MetaLine(item: Item) {
+    val genreVi = remember(item.kind) { Media.genres(item.kind).toMap() }
+    val parts = if (item.isTitle) listOfNotNull(
+        item.year,
+        if (item.kind == Kind.SERIES) "Phim bộ" else "Phim lẻ",
+        item.runtime,
+        item.genres?.split(",")?.map { it.trim() }?.firstOrNull { it.isNotEmpty() }?.let { genreVi[it] ?: it },
+    ) else listOfNotNull(
+        when { item.isLive -> null; item.kind == Kind.SONG -> "Bài hát"; else -> "Video" },
+        if (item.kind == Kind.VIDEO && item.duration > 0) formatDuration(item.duration) else null,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (item.isLive) {
+            Text("TRỰC TIẾP", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = Color.White,
+                modifier = Modifier.background(C.Red, RoundedCornerShape(3.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
+            Spacer(Modifier.width(10.dp))
+        }
+        Text(parts.joinToString("  •  "), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium,
+            shadow = androidx.compose.ui.graphics.Shadow(Color(0x99000000), blurRadius = 8f)), color = Color(0xFFD2D2DA), maxLines = 1)
+    }
+}
+
 /** Year, type, genres, runtime as small translucent chips coloured by meaning / film theme. */
 @Composable
 private fun MetaChips(item: Item) {
@@ -483,22 +521,47 @@ private fun MetaChips(item: Item) {
     }
 }
 
-/** Bottom-right of the hero: rating and the trailer state, so the right side is not empty. */
+/**
+ * Right side of the hero (Netflix style): IMDb score, then at most three short lines — cast,
+ * director/creator, genres — in grey labels with white names. No trailer state is ever shown.
+ */
 @Composable
-private fun HeroCorner(hero: HeroState, trailerOn: Boolean, modifier: Modifier) {
+private fun HeroCorner(hero: HeroState, modifier: Modifier) {
     val item = hero.item ?: return
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (trailerOn) Chip("Đang phát trailer (tắt tiếng)", Color(0xFFDDE3EE))
-        else hero.trailerStatus?.let { st -> Chip(st, Color(0xFFB8BED0)) }
-        item.rating?.takeIf { item.isTitle }?.let { r ->
-            Row(
-                Modifier.background(Color(0x99000000), RoundedCornerShape(8.dp)).border(1.dp, Color(0x40F5C518), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("★ $r", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = Color(0xFFF5C518))
-                Text("  điểm IMDb", style = MaterialTheme.typography.labelMedium, color = Color(0xB3FFFFFF))
+    if (!item.isTitle) return
+    var det by remember(item.key) { mutableStateOf<vn.aio.core.model.TitleDetails?>(null) }
+    LaunchedEffect(item.key) { delay(250); det = runCatching { Media.details(item) }.getOrNull() }
+    val shadow = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color(0xCC000000), blurRadius = 10f))
+    val genreVi = remember(item.kind) { Media.genres(item.kind).toMap() }
+    Column(modifier.width(340.dp), horizontalAlignment = Alignment.End) {
+        item.rating?.let { r ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("IMDb", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Black), color = Color.Black,
+                    modifier = Modifier.background(Color(0xFFF5C518), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(r, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold).merge(shadow), color = Color.White)
+                Text("/10", style = MaterialTheme.typography.labelMedium.merge(shadow), color = Color(0x99FFFFFF))
             }
+            Spacer(Modifier.height(10.dp))
+        }
+        @Composable fun line(label: String, value: String) {
+            Text(
+                androidx.compose.ui.text.buildAnnotatedString {
+                    withStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFF8C8C99))) { append("$label: ") }
+                    withStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFFE8E8EE))) { append(value) }
+                },
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp, textAlign = TextAlign.End).merge(shadow),
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        val d = det
+        // While the trailer plays the picture is the focus: only the IMDb score stays.
+        val infoAlpha by animateFloatAsState(if (hero.trailerPlaying) 0f else 1f, tween(600), label = "corner")
+        Column(Modifier.graphicsLayer { alpha = infoAlpha }, horizontalAlignment = Alignment.End) {
+        d?.cast?.take(3)?.takeIf { it.isNotEmpty() }?.let { line("Diễn viên", it.joinToString(", ")) }
+        d?.director?.take(2)?.takeIf { it.isNotEmpty() }?.let { line(if (item.kind == Kind.SERIES) "Sáng tạo" else "Đạo diễn", it.joinToString(", ")) }
+        item.genres?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.take(3)?.takeIf { it.isNotEmpty() }
+            ?.let { g -> line("Thể loại", g.joinToString(", ") { genreVi[it] ?: it }) }
         }
     }
 }
