@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.geometry.Offset
@@ -119,103 +120,165 @@ private fun SectionLabel(t: String) {
 }
 
 /**
- * "Phụ đề & âm thanh": every subtitle (inside the video, from the stream, from subtitle add-ons)
- * grouped by language, timing offset, size and background, and the audio tracks. The chosen
- * language is remembered for the next videos.
+ * "Phụ đề | Âm thanh | Hình ảnh": one translucent panel with three big tabs; each tab opens only
+ * its own options (no long list to scroll). Languages on the left, choices on the right.
  */
 @UnstableApi
 @Composable
-fun SubtitlesDrawer(close: () -> Unit) {
+fun AvPanel(initialTab: Int, close: () -> Unit) {
+    var tab by remember { mutableIntStateOf(initialTab) }
+    val tabFocus = remember { List(3) { FocusRequester() } }
+    LaunchedEffect(Unit) { delay(80); runCatching { tabFocus[initialTab].requestFocus() } }
+    Box(Modifier.fillMaxSize().background(Color(0x33000000)), contentAlignment = Alignment.CenterEnd) {
+        Column(
+            Modifier.fillMaxHeight().width(640.dp)
+                .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color(0x99090A0E), Color(0xE6090A0E))), RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp))
+                .padding(top = 30.dp, start = 28.dp, end = 28.dp)
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf("Phụ đề", "Âm thanh", "Hình ảnh").forEachIndexed { i, t ->
+                    BigTab(t, tab == i, Modifier.focusRequester(tabFocus[i])) { tab = i }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            when (tab) {
+                0 -> SubtitleTab()
+                1 -> AudioTab()
+                else -> VideoTab()
+            }
+        }
+    }
+}
+
+@Composable
+private fun BigTab(text: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(52.dp).width(184.dp).onFocusChangedSelect(onClick),
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(14.dp)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (selected) Color(0x40FFFFFF) else Color(0x14FFFFFF), contentColor = C.Text,
+            focusedContainerColor = Color.White, focusedContentColor = Color.Black,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f),
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(text, style = MaterialTheme.typography.titleMedium.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium))
+        }
+    }
+}
+
+/** Moving onto a tab opens it (no need to press OK), like the TV's own settings. */
+private fun Modifier.onFocusChangedSelect(select: () -> Unit) = this.then(
+    Modifier.onFocusChanged { if (it.isFocused) select() }
+)
+
+@UnstableApi
+@Composable
+private fun SubtitleTab() {
     val choices by Subs.choices.collectAsState()
     val sel by Subs.selected.collectAsState()
     val delayMs by Subs.delayMs.collectAsState()
     val loading by Subs.loading.collectAsState()
     val v by Prefs.version.collectAsState()
     @Suppress("UNUSED_EXPRESSION") v
+    val langs = remember(choices) { choices.filter { it !is SubChoice.Off }.groupBy { Lang.code(it.lang) } }
+    var lang by remember(choices) { mutableStateOf(if (sel is SubChoice.Off) langs.keys.firstOrNull() else Lang.code(sel.lang)) }
+    Row(Modifier.fillMaxWidth().height(250.dp)) {
+        // Languages
+        LazyColumn(Modifier.width(220.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            item { OptionRow("Tắt phụ đề", null, selected = sel is SubChoice.Off) { Subs.select(SubChoice.Off) } }
+            langs.forEach { (code, list) ->
+                item(key = code) {
+                    OptionRow("${Lang.name(code)} (${list.size})", null, selected = lang == code && sel !is SubChoice.Off && Lang.code(sel.lang) == code) { lang = code }
+                }
+            }
+        }
+        Spacer(Modifier.width(14.dp))
+        // Versions of the chosen language
+        LazyColumn(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val list = langs[lang].orEmpty()
+            if (list.isEmpty()) item {
+                Text(if (App_hasSubtitleAddon()) "Không có phụ đề cho nội dung này." else "Chưa có add-on phụ đề. Cài OpenSubtitles ở Cài đặt → Tài khoản & nguồn.",
+                    style = MaterialTheme.typography.bodySmall, color = C.Text3, modifier = Modifier.padding(8.dp))
+            }
+            list.forEachIndexed { i, c -> item(key = "$lang$i") { OptionRow(c.label, null, selected = c == sel) { Subs.select(c) } } }
+            if (loading) item { Text("Đang tải phụ đề…", style = MaterialTheme.typography.bodySmall, color = C.Text2, modifier = Modifier.padding(8.dp)) }
+        }
+    }
+    SectionLabel("Đồng bộ thời gian (mỗi lần 0,1 giây)")
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Pill("−1", { Subs.shift(-1000) }); Pill("−0,1", { Subs.shift(-100) })
+        Text("%+.1f s".format(delayMs / 1000f).replace('.', ','), style = MaterialTheme.typography.titleMedium, color = C.Text, modifier = Modifier.width(64.dp), textAlign = TextAlign.Center)
+        Pill("+0,1", { Subs.shift(100) }); Pill("+1", { Subs.shift(1000) })
+        if (delayMs != 0L) Pill("Về 0", { Subs.shift(-delayMs) })
+    }
+    SectionLabel("Cỡ chữ & nền")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("Nhỏ", "Vừa", "Lớn", "Rất lớn").forEachIndexed { i, n -> Pill(n, { Prefs.subSize = i }, selected = Prefs.subSize == i) }
+        Spacer(Modifier.width(8.dp))
+        Pill("Nền tối", { Prefs.subBg = true }, selected = Prefs.subBg)
+        Pill("Viền", { Prefs.subBg = false }, selected = !Prefs.subBg)
+    }
+    Text("Lần sau tự chọn: " + Prefs.subLang.let { if (it == "off") "Tắt" else if (it.isBlank()) "Tiếng Việt (mặc định)" else Lang.name(it) },
+        style = MaterialTheme.typography.bodySmall, color = C.Text3, modifier = Modifier.padding(top = 10.dp, start = 4.dp))
+}
+
+@UnstableApi
+@Composable
+private fun AudioTab() {
     var tick by remember { mutableIntStateOf(0) }
     val audios = remember(tick) { PlayerManager.tracks(MC.TRACK_TYPE_AUDIO) }
-    val curAudio = remember(tick) { PlayerManager.selectedTrack(MC.TRACK_TYPE_AUDIO) }
-    val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { delay(80); runCatching { first.requestFocus() } }
+    val cur = remember(tick) { PlayerManager.selectedTrack(MC.TRACK_TYPE_AUDIO) }
+    LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(), contentPadding = PaddingValues(bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (audios.isEmpty()) item { Text("Nguồn này chỉ có một rãnh âm thanh.", style = MaterialTheme.typography.bodyMedium, color = C.Text2, modifier = Modifier.padding(8.dp)) }
+        audios.forEachIndexed { i, a ->
+            item(key = "a$i") {
+                OptionRow(a.label, if (a.supported) null else "TV/loa không giải mã được định dạng này", selected = a == cur) {
+                    if (!a.supported) { vn.songtv.app.ui.Nav.toast.value = "TV không phát được ${a.label}. Nối loa/AVR hỗ trợ qua HDMI (passthrough) hoặc chọn rãnh khác."; return@OptionRow }
+                    PlayerManager.selectTrack(MC.TRACK_TYPE_AUDIO, a)
+                    Prefs.audioLang = Lang.code(PlayerManager.exo.currentTracks.groups.getOrNull(a.group)?.getTrackFormat(a.track)?.language)
+                    tick++
+                }
+            }
+        }
+        item {
+            Text("Dolby / DTS: nếu TV nối loa hoặc AVR qua HDMI (ARC/eARC) có hỗ trợ, tín hiệu được chuyển thẳng ra loa (passthrough). Ngôn ngữ bạn chọn được nhớ cho lần sau.",
+                style = MaterialTheme.typography.bodySmall, color = C.Text3, modifier = Modifier.padding(top = 10.dp, start = 4.dp))
+        }
+    }
+}
 
+@UnstableApi
+@Composable
+private fun VideoTab() {
+    var tick by remember { mutableIntStateOf(0) }
     val videos = remember(tick) { PlayerManager.tracks(MC.TRACK_TYPE_VIDEO) }
-    val curVideo = remember(tick) { PlayerManager.selectedTrack(MC.TRACK_TYPE_VIDEO) }
+    val cur = remember(tick) { PlayerManager.selectedTrack(MC.TRACK_TYPE_VIDEO) }
+    val resize by PlayerManager.resizeMode.collectAsState()
     val stats by PlayerManager.showStats.collectAsState()
-    Drawer("Phụ đề, âm thanh & hình ảnh") {
-        LazyColumn(contentPadding = PaddingValues(bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            item {
-                val remembered = Prefs.subLang.let { if (it == "off") "Tắt" else if (it.isBlank()) "Tiếng Việt (mặc định)" else Lang.name(it) }
-                Text("Tự chọn lần sau: $remembered" + if (loading) " • đang tải phụ đề…" else "", style = MaterialTheme.typography.bodySmall, color = C.Text2)
+    LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(), contentPadding = PaddingValues(bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        item { SectionLabel("Khung hình") }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Vừa màn hình", "Phóng to", "Kéo giãn").forEachIndexed { i, n -> Pill(n, { PlayerManager.resizeMode.value = i }, selected = resize == i) }
             }
-            item { SectionLabel("Phụ đề") }
-            var lastLang: String? = null
-            choices.forEachIndexed { i, c ->
-                val lang = if (c is SubChoice.Off) null else Lang.name(c.lang)
-                if (lang != null && lang != lastLang) { lastLang = lang; item(key = "h$i") { Text(lang, style = MaterialTheme.typography.labelLarge, color = C.Text, modifier = Modifier.padding(top = 8.dp, start = 4.dp)) } }
-                item(key = "c$i") {
-                    OptionRow(c.label, null, selected = c == sel, modifier = if (i == 0) Modifier.focusRequester(first) else Modifier) { Subs.select(c) }
-                }
-            }
-            if (choices.size <= 1) item {
-                Text(
-                    if (App_hasSubtitleAddon()) "Không có phụ đề cho nội dung này." else "Chưa có add-on phụ đề. Cài OpenSubtitles ở Cài đặt → Tài khoản & nguồn để có phụ đề tiếng Việt.",
-                    style = MaterialTheme.typography.bodySmall, color = C.Text3, modifier = Modifier.padding(4.dp),
-                )
-            }
-            item { SectionLabel("Đồng bộ thời gian") }
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill("−1", { Subs.shift(-1000) })
-                    Pill("−0,1", { Subs.shift(-100) })
-                    Text("%+.1f s".format(delayMs / 1000f).replace('.', ','), style = MaterialTheme.typography.titleMedium, color = C.Text, modifier = Modifier.width(64.dp), textAlign = TextAlign.Center)
-                    Pill("+0,1", { Subs.shift(100) })
-                    Pill("+1", { Subs.shift(1000) })
-                }
-            }
-            item {
-                Text(if (sel is SubChoice.External) "Mỗi lần 0,1 giây. Chữ hiện trước tiếng: bấm +. Chữ hiện sau tiếng: bấm −." + if (delayMs != 0L) "  (Đặt lại: bấm đến 0)" else "" else "Chỉnh thời gian áp dụng cho phụ đề tải ngoài (add-on, YouTube).",
-                    style = MaterialTheme.typography.bodySmall, color = C.Text3, modifier = Modifier.padding(4.dp))
-            }
-            item { SectionLabel("Cỡ chữ") }
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Nhỏ", "Vừa", "Lớn", "Rất lớn").forEachIndexed { i, n -> Pill(n, { Prefs.subSize = i }, selected = Prefs.subSize == i) }
-                }
-            }
-            item { SectionLabel("Nền chữ") }
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill("Nền tối", { Prefs.subBg = true }, selected = Prefs.subBg)
-                    Pill("Viền bóng", { Prefs.subBg = false }, selected = !Prefs.subBg)
-                }
-            }
-            if (audios.isNotEmpty()) {
-                item { SectionLabel("Âm thanh (${audios.size} rãnh)") }
-                audios.forEachIndexed { i, a ->
-                    item(key = "a$i") {
-                        OptionRow(a.label, if (a.supported) null else "TV/loa không giải mã được định dạng này", selected = a == curAudio) {
-                            if (!a.supported) { vn.songtv.app.ui.Nav.toast.value = "TV không phát được ${a.label}. Nối loa/AVR hỗ trợ qua HDMI (passthrough) hoặc chọn rãnh khác."; return@OptionRow }
-                            PlayerManager.selectTrack(MC.TRACK_TYPE_AUDIO, a)
-                            Prefs.audioLang = Lang.code(PlayerManager.exo.currentTracks.groups.getOrNull(a.group)?.getTrackFormat(a.track)?.language)
-                            tick++
-                        }
+        }
+        item { SectionLabel("Thông tin nguồn phát") }
+        item { OptionRow(if (stats) "Đang hiện — bấm để ẩn" else "Hiện thông số theo thời gian thực", "Độ phân giải, codec, HDR, âm thanh, bộ giải mã, bộ đệm, mạng, khung hình rớt", selected = stats) {
+            PlayerManager.showStats.value = !stats } }
+        if (videos.size > 1) {
+            item { SectionLabel("Chất lượng hình ảnh") }
+            item { OptionRow("Tự động (tốt nhất TV hỗ trợ)", null, selected = false) { PlayerManager.autoTrack(MC.TRACK_TYPE_VIDEO); tick++ } }
+            videos.forEachIndexed { i, vt ->
+                item(key = "v$i") {
+                    OptionRow(vt.label, if (vt.supported) null else "TV không giải mã được", selected = vt == cur) {
+                        if (vt.supported) { PlayerManager.selectTrack(MC.TRACK_TYPE_VIDEO, vt); tick++ }
                     }
                 }
             }
-            if (videos.size > 1) {
-                item { SectionLabel("Hình ảnh") }
-                item { OptionRow("Tự động (tốt nhất TV hỗ trợ)", null, selected = false) { PlayerManager.autoTrack(MC.TRACK_TYPE_VIDEO); tick++ } }
-                videos.forEachIndexed { i, vt ->
-                    item(key = "v$i") {
-                        OptionRow(vt.label, if (vt.supported) null else "TV không giải mã được", selected = vt == curVideo) {
-                            if (vt.supported) { PlayerManager.selectTrack(MC.TRACK_TYPE_VIDEO, vt); tick++ }
-                        }
-                    }
-                }
-            }
-            item { SectionLabel("Thông tin kỹ thuật") }
-            item { OptionRow(if (stats) "Ẩn thông tin nguồn phát" else "Hiện thông tin nguồn phát (thời gian thực)", "Độ phân giải, codec, HDR, âm thanh, bộ giải mã, bộ đệm, tốc độ mạng…", selected = stats) {
-                PlayerManager.showStats.value = !stats } }
+        } else if (videos.size == 1) item {
+            Text("Hình ảnh: ${videos[0].label}", style = MaterialTheme.typography.bodyMedium, color = C.Text2, modifier = Modifier.padding(top = 10.dp, start = 4.dp))
         }
     }
 }

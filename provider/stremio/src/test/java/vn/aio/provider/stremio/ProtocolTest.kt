@@ -50,9 +50,11 @@ class ProtocolTest {
           {"_id":"tt0111161","type":"movie","name":"Shawshank","poster":"p","removed":false,"temp":false,"state":{"lastWatched":"2026-12-01T20:00:00.000Z","timeOffset":3600000,"duration":8520000,"video_id":"tt0111161"}},
           {"_id":"tt0903747","type":"series","name":"Breaking Bad","state":{"lastWatched":"2026-12-02T20:00:00.000Z","timeOffset":120000,"duration":2800000,"video_id":"tt0903747:2:3"}},
           {"_id":"tt1","type":"movie","name":"Gone","removed":true,"state":{"lastWatched":"2026-12-02T20:00:00.000Z"}},
+          {"_id":"tt2","type":"movie","name":"Temp","removed":true,"temp":true,"state":{"lastWatched":"2026-12-03T20:00:00.000Z","timeOffset":600000,"duration":6000000}},
           {"_id":"kitsu:1","type":"series","name":"Anime","state":{"lastWatched":"2026-12-02T20:00:00.000Z"}}]""")
         val l = Protocol.parseLibrary(a)
-        assertEquals(2, l.size)
+        assertEquals(3, l.size)
+        assertEquals("Temp", l[2].first.title) // watched-but-not-in-library = Stremio "continue watching"
         assertEquals("cinemeta:movie:tt0111161", l[0].first.url); assertEquals(3600000L, l[0].second.pos)
         assertEquals("cinemeta:series:tt0903747:2:3", l[1].first.url); assertEquals("Breaking Bad · S2:E3", l[1].first.title)
     }

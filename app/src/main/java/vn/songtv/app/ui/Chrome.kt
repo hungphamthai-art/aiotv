@@ -168,7 +168,7 @@ fun ItemMenu() {
                 MenuEntry(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (fav) "Bỏ thích" else "Thích") { Library.toggleFavorite(item); close() }
                 if (item.kind == Kind.VIDEO) {
                     val wl = Library.inWatchlist(item)
-                    MenuEntry(Icons.Rounded.Bookmark, if (wl) "Xoá khỏi Danh sách của tôi" else "Thêm vào Danh sách của tôi") { Library.toggleWatchlist(item); close() }
+                    MenuEntry(Icons.Rounded.Bookmark, if (wl) "Xoá khỏi Xem sau" else "Lưu vào Xem sau") { Library.toggleWatchlist(item); close() }
                 }
                 item.authorUrl?.let { au ->
                     MenuEntry(Icons.Rounded.Person, "Đi tới kênh") {

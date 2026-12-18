@@ -263,7 +263,9 @@ fun VideoScreen() {
         AnimatedVisibility(panel, Modifier.align(Alignment.BottomCenter), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
             VideoPanel(item, PlayerManager.related(info), openDrawer = { d -> panel = false; drawer = d }) { panel = false }
         }
-        if (drawer == "subs") SubtitlesDrawer { drawer = null }
+        if (drawer == "subs") AvPanel(0) { drawer = null }
+        if (drawer == "audio") AvPanel(1) { drawer = null }
+        if (drawer == "video") AvPanel(2) { drawer = null }
         if (drawer == "sources") SourcesDrawer { drawer = null }
         if (drawer == "comments") CommentsDrawer { drawer = null }
         if (drawer == "about") AboutDrawer { drawer = null }
@@ -332,16 +334,16 @@ private fun PlayerOptionsRow(openDrawer: (String) -> Unit) {
     val curS = remember(tick) { PlayerManager.selectedTrack(S) }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         val sel by vn.songtv.app.player.Subs.selected.collectAsState()
-        Pill("Phụ đề, âm thanh & hình ảnh: ${sel.let { if (it is vn.songtv.app.player.SubChoice.Off) "tắt phụ đề" else vn.songtv.app.player.Lang.name(it.lang) }}",
+        Pill("Phụ đề: ${sel.let { if (it is vn.songtv.app.player.SubChoice.Off) "tắt" else vn.songtv.app.player.Lang.name(it.lang) }}",
             { openDrawer("subs") }, icon = Icons.Rounded.Subtitles)
+        Pill("Âm thanh", { openDrawer("audio") }, icon = Icons.Rounded.Headphones)
+        Pill("Hình ảnh", { openDrawer("video") }, icon = Icons.Rounded.AspectRatio)
         if (PlayerManager.currentStream() != null) Pill("Nguồn phát", { openDrawer("sources") }, icon = Icons.Rounded.SwapHoriz)
         val cur = PlayerManager.current.value
         if (cur != null && PlayerManager.isYouTube(cur.url)) {
             Pill("Mô tả & chương", { openDrawer("about") }, icon = Icons.Rounded.Info)
             Pill("Bình luận", { openDrawer("comments") }, icon = Icons.Rounded.Comment)
         }
-        Pill(when (resize) { 1 -> "Khung: Phóng to"; 2 -> "Khung: Kéo giãn"; else -> "Khung: Vừa màn hình" },
-            { PlayerManager.resizeMode.value = (resize + 1) % 3 }, icon = Icons.Rounded.AspectRatio)
         val left = sleepAt?.let { ((it - System.currentTimeMillis()) / 60_000).coerceAtLeast(1) }
         Pill(if (left != null) "Hẹn giờ: còn $left phút" else "Hẹn giờ tắt", {
             val steps = listOf(0, 15, 30, 60, 90, 120)

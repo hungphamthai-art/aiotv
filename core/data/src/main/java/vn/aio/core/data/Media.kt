@@ -86,7 +86,7 @@ object Media {
         Section.HOME -> listOfNotNull(
             Row("Tiếp tục xem", Library.continueWatching().map { it.first }.filter { it.isTitle }, id = LOCAL_CONTINUE, source = "local"),
             Row("Lịch sử xem", Library.recentTitles().filter { t -> Library.continueWatching().none { it.first.key == t.key } }, id = LOCAL_HISTORY, source = "local"),
-            Row("Danh sách của tôi", Library.watchlist.value, id = LOCAL_MY_LIST, source = "local"),
+            Row("Danh sách của tôi", Library.watchlist.value.filter { it.isTitle }, id = LOCAL_MY_LIST, source = "local"),
         )
         Section.MOVIES -> listOf(Row("Danh sách của tôi", Library.watchlist.value.filter { it.kind == Kind.MOVIE }, id = LOCAL_MY_LIST, source = "local"))
         Section.SERIES -> listOf(Row("Danh sách của tôi", Library.watchlist.value.filter { it.kind == Kind.SERIES }, id = LOCAL_MY_LIST, source = "local"))

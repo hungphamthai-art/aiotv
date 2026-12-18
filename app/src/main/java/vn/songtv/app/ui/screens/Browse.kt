@@ -96,6 +96,9 @@ object Cache {
     fun put(key: String, v: List<DataRow>, nextPage: Int = 1) { rows[key] = System.currentTimeMillis() to v; pages[key] = nextPage }
     fun nextPage(key: String) = if (get(key) == null) 1 else pages[key] ?: 1
     fun clear() { rows.clear(); pages.clear() }
+    /** Bumped when outside data changed (e.g. Stremio history imported): open screens reload. */
+    val generation = kotlinx.coroutines.flow.MutableStateFlow(0)
+    fun invalidate() { clear(); generation.value++ }
 }
 
 @Composable
@@ -150,6 +153,9 @@ fun Browse(
 ) {
     var reload by remember { mutableIntStateOf(0) }
     var rows by remember { mutableStateOf(Cache.get(cacheKey)) }
+    val gen by Cache.generation.collectAsState()
+    var seenGen by remember { mutableIntStateOf(gen) }
+    LaunchedEffect(gen) { if (gen != seenGen) { seenGen = gen; reload++ } }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(reload) {
         if (rows == null || reload > 0) {

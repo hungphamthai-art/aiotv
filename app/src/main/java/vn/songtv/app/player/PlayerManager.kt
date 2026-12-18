@@ -264,6 +264,7 @@ object PlayerManager {
 
     /** Play [items] starting at [start]. Songs play audio-only; a single song starts a radio. */
     fun play(items: List<Item>, start: Int = 0, audio: Boolean? = null, radio: Boolean = false) {
+        heightCap = Int.MAX_VALUE; tried.clear()
         if (items.isEmpty()) return
         val first = items[start.coerceIn(items.indices)]
         audioOnly.value = audio ?: (first.kind == Kind.SONG)
@@ -404,7 +405,7 @@ object PlayerManager {
                             .setArtworkUri(full.thumb?.let(Uri::parse))
                             .build()
                     ).build()
-                val choice = Resolver.build(si, audioOnly.value, Prefs.maxHeight, md)
+                val choice = Resolver.build(si, audioOnly.value, minOf(Prefs.maxHeight, heightCap), md)
                 Subs.setExternal(Resolver.youtubeSubtitles(si))
                 qualityLabel.value = choice.video?.let { v ->
                     "${v.height}p${if (v.fps > 30) v.fps.toString() else ""} • ${(v.codec ?: "").substringBefore('.').uppercase()}"
@@ -500,9 +501,37 @@ object PlayerManager {
             load(resumeAt = exo.currentPosition.coerceAtLeast(0), fresh = true)
             return
         }
+        val cur = current.value
+        val pos = exo.currentPosition.coerceAtLeast(0)
+        // Add-on / server link failed: try the next playable link of the same title, same position.
+        val now = cur?.let { direct[it.key] }
+        if (cur != null && now != null && !cur.isLive) {
+            tried.getOrPut(cur.key) { mutableSetOf() }.add(now.url)
+            val next = streamsFor[cur.key].orEmpty().firstOrNull { it.unsupported == null && !isYouTube(it.url) && it.url !in tried[cur.key]!! }
+            if (next != null && tried[cur.key]!!.size <= 4) {
+                skippedToast.value = "Nguồn ${now.source} lỗi (${Errors.describe(e)}) — đang thử nguồn khác…"
+                direct[cur.key] = next
+                load(resumeAt = pos.coerceAtLeast(1))
+                return
+            }
+        }
+        // YouTube: the TV failed to decode this quality → retry one step lower.
+        val decoderError = e.errorCode in listOf(PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, PlaybackException.ERROR_CODE_DECODING_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED, PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES)
+        if (cur != null && isYouTube(cur.url) && decoderError && heightCap > 480) {
+            heightCap = when { heightCap > 1080 -> 1080; heightCap > 720 -> 720; else -> 480 }
+            skippedToast.value = "TV không giải mã được chất lượng này — chuyển sang ${heightCap}p"
+            load(resumeAt = pos.coerceAtLeast(1), fresh = false)
+            return
+        }
         error.value = Errors.describe(e)
         loading.value = false
     }
+
+    /** Links that already failed for an item (fallback never loops). */
+    private val tried = HashMap<String, MutableSet<String>>()
+    /** Max video height for the current YouTube video; lowered after a decoder failure. */
+    private var heightCap = Int.MAX_VALUE
 
     /** Episodes of the series being watched (P7): when one ends, the next starts from the same add-ons. */
     private var episodes: List<Item> = emptyList()

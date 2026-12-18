@@ -55,7 +55,17 @@ import vn.songtv.app.ui.Nav
 import vn.songtv.app.ui.Screen
 
 @Composable
-fun HomeScreen() = Browse("home", { p -> Media.section(AioSection.HOME, p) }, progressRowTitle = "Tiếp tục xem")
+fun HomeScreen() {
+    // Stremio watch history: synced when Home opens (at most every 5 min); new titles → reload rows.
+    LaunchedEffect(Unit) {
+        val n = runCatching { vn.songtv.app.App.stremio.syncWatched() }.getOrDefault(-1)
+        if (n > 0) Cache.invalidate()
+    }
+    HomeContent()
+}
+
+@Composable
+private fun HomeContent() = Browse("home", { p -> Media.section(AioSection.HOME, p) }, progressRowTitle = "Tiếp tục xem")
 
 @Composable
 fun MoviesScreen() = Browse("movies", { p -> Media.section(AioSection.MOVIES, p) })
@@ -116,21 +126,44 @@ fun LibraryScreen() {
     val wl by Library.watchlist.collectAsState()
     val pls by Library.playlists.collectAsState()
     val ch by Library.channels.collectAsState()
+    val progress by Library.progress.collectAsState()
+    // Films and YouTube are kept apart: each area shows only its own things.
+    val films = Nav.mode.value == vn.songtv.app.ui.Mode.CINEMA || Nav.mode.value == vn.songtv.app.ui.Mode.LIVE
     val rows = buildList {
-        if (wl.isNotEmpty()) add(DataRow("Danh sách của tôi", wl))
-        if (fav.isNotEmpty()) add(DataRow("Đã thích", fav))
-        history.filter { it.kind == Kind.SONG }.takeIf { it.isNotEmpty() }?.let { add(DataRow("Nhạc đã nghe", it.take(40))) }
-        history.filter { it.kind == Kind.VIDEO }.takeIf { it.isNotEmpty() }?.let { add(DataRow("Video đã xem", it.take(40))) }
-        if (pls.isNotEmpty()) add(DataRow("Playlist & album đã lưu", pls))
-        if (ch.isNotEmpty()) add(DataRow("Kênh & nghệ sĩ", ch))
+        if (films) {
+            wl.filter { it.isTitle }.takeIf { it.isNotEmpty() }?.let { add(DataRow("Danh sách của tôi", it)) }
+            Library.continueWatching().map { it.first }.filter { it.isTitle }.takeIf { it.isNotEmpty() }?.let { add(DataRow("Tiếp tục xem", it)) }
+            Library.recentTitles().takeIf { it.isNotEmpty() }?.let { add(DataRow("Lịch sử xem phim", it)) }
+            wl.filter { it.kind == Kind.MOVIE }.takeIf { it.isNotEmpty() && wl.any { x -> x.kind == Kind.SERIES } }?.let { add(DataRow("Phim lẻ đã lưu", it)) }
+            wl.filter { it.kind == Kind.SERIES }.takeIf { it.isNotEmpty() && wl.any { x -> x.kind == Kind.MOVIE } }?.let { add(DataRow("Phim bộ đã lưu", it)) }
+        } else {
+            wl.filter { !it.isTitle }.takeIf { it.isNotEmpty() }?.let { add(DataRow("Xem sau", it)) }
+            history.filter { it.kind == Kind.VIDEO && !it.url.startsWith("iptv:") && progress[it.key]?.resumable == true }
+                .takeIf { it.isNotEmpty() }?.let { add(DataRow("Tiếp tục xem", it.take(30))) }
+            if (fav.isNotEmpty()) add(DataRow("Đã thích", fav))
+            history.filter { it.kind == Kind.VIDEO && !it.url.startsWith("iptv:") }.takeIf { it.isNotEmpty() }?.let { add(DataRow("Video đã xem", it.take(40))) }
+            history.filter { it.kind == Kind.SONG }.takeIf { it.isNotEmpty() }?.let { add(DataRow("Nhạc đã nghe", it.take(40))) }
+            if (pls.isNotEmpty()) add(DataRow("Playlist & album đã lưu", pls))
+            if (ch.isNotEmpty()) add(DataRow("Kênh & nghệ sĩ", ch))
+        }
     }
-    // P8: the viewer's own media (Jellyfin, Navidrome/Subsonic, files on this TV).
+    // The viewer's own media, split the same way: video servers/files with films, music with YouTube.
     var personal by remember { mutableStateOf<List<DataRow>>(emptyList()) }
     LaunchedEffect(Unit) { personal = runCatching { Media.section(AioSection.PERSONAL) }.getOrDefault(emptyList()) }
-    val all = rows + personal.map { it.copy(title = "Thư viện cá nhân • " + it.title) }
-    if (all.isEmpty()) { Message("Thư viện trống", "Video, bài hát bạn xem và thích sẽ hiện ở đây. Thêm Jellyfin, Navidrome hoặc video trên TV ở Cài đặt → Tài khoản & nguồn.", "Tài khoản & nguồn" to { Nav.go(Screen.Accounts) }); return }
+    val mine = personal.filter { r ->
+        val music = r.id.startsWith("subsonic") || r.id == "local:audio" || r.items.all { it.isMusic }
+        if (films) !music else music
+    }
+    val all = rows + mine.map { it.copy(title = "Thư viện cá nhân • " + it.title) }
+    if (all.isEmpty()) {
+        Message(if (films) "Danh sách trống" else "Thư viện trống",
+            if (films) "Phim bạn lưu (nút \"Danh sách\"), đang xem và đã xem sẽ hiện ở đây. Lịch sử từ Stremio cũng được gộp vào khi bạn đăng nhập."
+            else "Video, bài hát bạn xem, thích và lưu \"Xem sau\" sẽ hiện ở đây.",
+            "Tài khoản & nguồn" to { Nav.go(Screen.Accounts) })
+        return
+    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 120.dp)) {
-        item { ScreenTitle("Thư viện") }
+        item { ScreenTitle(if (films) "Danh sách phim" else "Thư viện YouTube") }
         items(all, key = { it.title }) { r ->
             ItemRow(r, onOpen = { it, list, i -> Nav.open(it, list, i, playAll = r.title == "Đã thích") }, onLong = { Nav.menuFor.value = it })
         }

@@ -97,6 +97,7 @@ class StremioProvider(
             accounts.saveSession(acc, key)
             authState.value = AuthState.SignedIn(acc)
             syncAddons()
+            runCatching { syncWatched(force = true) }
         }
         override suspend fun signOut() {
             accounts.signOut(id); authState.value = AuthState.SignedOut
@@ -124,7 +125,7 @@ class StremioProvider(
         o.optJSONObject("error")?.let { e ->
             throw if (e.optInt("code") in listOf(2, 3)) AppError.Unavailable("Sai email hoặc mật khẩu Stremio.") else AppError.Unavailable(e.optString("message", "Stremio từ chối yêu cầu."))
         }
-        o.optJSONObject("result") ?: throw AppError.Parse("Stremio")
+        o.optJSONObject("result") ?: o.optJSONArray("result")?.let { JSONObject().put("items", it) } ?: throw AppError.Parse("Stremio")
     }
 
     // ---------------- catalogs ----------------
@@ -137,17 +138,16 @@ class StremioProvider(
      * "Tiếp tục xem" / "Lịch sử xem" rows, newest wins. Read-only: AIO TV does not write to it.
      */
     private var lastSync = 0L
-    suspend fun syncWatched() {
-        val key = accounts.token(id) ?: return
-        if (System.currentTimeMillis() - lastSync < 5 * 60_000) return
-        val r = withContext(Dispatchers.IO) {
-            val body = JSONObject().put("authKey", key).put("collection", "libraryItem").put("ids", JSONArray()).put("all", true)
-            client.newCall(Request.Builder().url("$api/api/datastoreGet").post(body.toString().toRequestBody("application/json".toMediaType())).build())
-                .execute().use { it.body.string() }
-        }
-        val arr = JSONObject(r).optJSONArray("result") ?: return
-        vn.aio.core.data.Library.importWatched(Protocol.parseLibrary(arr))
+    /** Imports the Stremio watch state; returns how many titles came from the account (-1 = skipped). */
+    suspend fun syncWatched(force: Boolean = false): Int {
+        val key = accounts.token(id) ?: return -1
+        if (!force && System.currentTimeMillis() - lastSync < 5 * 60_000) return -1
+        val res = apiCall("datastoreGet", JSONObject().put("authKey", key).put("collection", "libraryItem").put("ids", JSONArray()).put("all", true))
+        val arr = res.optJSONArray("items") ?: res.optJSONArray("result") ?: JSONArray()
+        val list = Protocol.parseLibrary(arr)
+        vn.aio.core.data.Library.importWatched(list)
         lastSync = System.currentTimeMillis()
+        return list.size
     }
 
     override suspend fun rows(section: Section, page: Int): List<Row> {

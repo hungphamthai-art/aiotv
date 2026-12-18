@@ -70,7 +70,10 @@ object Protocol {
      */
     fun parseLibrary(a: JSONArray): List<Pair<vn.aio.core.model.Item, vn.aio.core.model.Progress>> =
         List(a.length()) { a.optJSONObject(it) }.mapNotNull { o ->
-            if (o == null || o.optBoolean("removed") || o.optBoolean("temp")) return@mapNotNull null
+            if (o == null) return@mapNotNull null
+            // "temp" = watched but never added to the Stremio library: exactly Stremio's own
+            // "Continue watching" items, so they are kept. Only removed library items are skipped.
+            if (o.optBoolean("removed") && !o.optBoolean("temp")) return@mapNotNull null
             val id = o.optString("_id"); val type = o.optString("type")
             if (!id.startsWith("tt") || (type != "movie" && type != "series")) return@mapNotNull null
             val st = o.optJSONObject("state") ?: return@mapNotNull null

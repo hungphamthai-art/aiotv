@@ -264,9 +264,19 @@ private fun StremioSection() {
     Block("Add-on Stremio (${addons.size})", "Add-on là của bên thứ ba; AIO TV chỉ phát link trực tiếp mà add-on trả về. Bạn chịu trách nhiệm về add-on mình dùng.") {
         val signedIn = st.auth.state.collectAsState().value is AuthState.SignedIn
         if (signedIn) {
-            Pill("Đồng bộ add-on từ tài khoản", {
-                scope.launch { msg = runCatching { "Đã đồng bộ ${st.syncAddons()} add-on." }.getOrElse { it.message }; Cache.clear() }
-            }, icon = Icons.Rounded.Sync)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Pill("Đồng bộ add-on từ tài khoản", {
+                    scope.launch { msg = runCatching { "Đã đồng bộ ${st.syncAddons()} add-on." }.getOrElse { it.message }; Cache.clear() }
+                }, icon = Icons.Rounded.Sync)
+                Pill("Đồng bộ lịch sử xem", {
+                    scope.launch {
+                        msg = runCatching { st.syncWatched(force = true) }.fold(
+                            { n -> if (n > 0) "Đã lấy $n phim đang xem / đã xem từ Stremio. Xem ở Trang chủ: Tiếp tục xem, Lịch sử xem." else "Tài khoản Stremio chưa có lịch sử xem (phim IMDb)." },
+                            { "Không lấy được lịch sử: ${it.message}" })
+                        Cache.invalidate()
+                    }
+                }, icon = Icons.Rounded.Sync)
+            }
             Spacer(Modifier.height(12.dp))
         }
         addons.forEach { a ->
