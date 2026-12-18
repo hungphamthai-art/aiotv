@@ -42,6 +42,8 @@ object Library {
      * played inside the app.
      */
     val googleHistory = MutableStateFlow<List<Item>>(emptyList())
+    /** Songs saved in the account's YouTube Music library (from the same Takeout export). */
+    val googleMusicLibrary = MutableStateFlow<List<Item>>(emptyList())
 
     /** Result of the last migration (shown in Diagnostics). */
     @Volatile var migration: Migrator.Result? = null; private set
@@ -84,6 +86,7 @@ object Library {
             playlists.value = load("playlists")
             channels.value = load("channels")
             googleHistory.value = load("google_history")
+            googleMusicLibrary.value = load("google_music_library")
             searches.value = store.read("searches.json") { t ->
                 val a = JSONArray(t); List(a.length()) { a.getString(it) }
             } ?: emptyList()
@@ -137,7 +140,8 @@ object Library {
     }
 
     /** Replaces the account history with a fresh Takeout import (it is the whole history each time). */
-    fun setGoogleHistory(items: List<Item>) = update(googleHistory, "google_history") { items.take(5000) }
+    fun setGoogleHistory(items: List<Item>) = update(googleHistory, "google_history") { items.take(8000) }
+    fun setGoogleMusicLibrary(items: List<Item>) = update(googleMusicLibrary, "google_music_library") { items.take(2000) }
 
     // ---- likes ----
     fun isFavorite(item: Item) = favorites.value.any { it.key == item.key }

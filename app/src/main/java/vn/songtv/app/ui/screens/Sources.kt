@@ -360,10 +360,15 @@ private fun GoogleHistorySection() {
         val r = st as? vn.songtv.app.net.TakeoutReceiver.State.Received ?: return@LaunchedEffect
         msg = "Đang đọc tệp…"
         msg = runCatching {
-            val items = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { vn.aio.provider.youtube.Takeout.read(r.file) }
-            if (items.isEmpty()) error("Không thấy lịch sử xem trong tệp. Kiểm tra đã chọn \"lịch sử\" của YouTube khi xuất.")
-            vn.aio.core.data.Library.setGoogleHistory(items); r.file.delete(); Cache.invalidate()
-            "Đã nhập ${items.count { it.kind == vn.aio.core.model.Kind.VIDEO }} video và ${items.count { it.kind == vn.aio.core.model.Kind.SONG }} bài nhạc. Gợi ý YouTube và Âm nhạc đã cập nhật."
+            val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { vn.aio.provider.youtube.Takeout.read(r.file) }
+            val items = res.history
+            if (items.isEmpty() && res.library.isEmpty()) error("Không thấy lịch sử xem trong tệp. Kiểm tra đã chọn \"lịch sử\" của YouTube khi xuất.")
+            if (items.isNotEmpty()) vn.aio.core.data.Library.setGoogleHistory(items)
+            if (res.library.isNotEmpty()) vn.aio.core.data.Library.setGoogleMusicLibrary(res.library)
+            if (res.subscriptions.isNotEmpty()) vn.aio.core.data.Library.importChannels(res.subscriptions)
+            r.file.delete(); Cache.invalidate()
+            "Đã nhập ${items.count { it.kind == vn.aio.core.model.Kind.VIDEO }} video, ${items.count { it.kind == vn.aio.core.model.Kind.SONG }} bài nhạc đã nghe, " +
+                "${res.library.size} bài trong thư viện nhạc và ${res.subscriptions.size} kênh đăng ký. Gợi ý YouTube và Âm nhạc đã cập nhật."
         }.getOrElse { it.message ?: "Không đọc được tệp." }
         open = false
     }

@@ -185,7 +185,8 @@ object YouTubeApi {
         // videos watched on YouTube) and songs liked on the account.
         val recent = (watchedHere + Library.googleHistory.value).filter { it.kind == Kind.SONG }.distinctBy { it.key }
         val top = recent.filter { it.count >= 2 }.sortedByDescending { it.count }
-        val seeds = Recommender.seeds(liked.take(15) + top.take(10), recent.take(15), 7)
+        val library = Library.googleMusicLibrary.value
+        val seeds = Recommender.seeds(liked.take(10) + top.take(10) + library.take(10), recent.take(15), 8)
         val gate = kotlinx.coroutines.sync.Semaphore(3)
         val radios = seeds.map { (seed, w) ->
             async { gate.acquire(); try { Triple(seed, w, runCatching { mix(seed).drop(1).take(40) }.getOrDefault(emptyList())) } finally { gate.release() } }
@@ -200,7 +201,7 @@ object YouTubeApi {
         }
         val r = radios.awaitAll()
         val rows = mutableListOf<Row>()
-        val known = (recent.take(30) + liked).map { it.key }.toSet()
+        val known = (recent.take(30) + liked + library).map { it.key }.toSet()
         Recommender.blend(r.map { Recommender.Seeded(it.third, it.second) }, exclude = known, limit = 50, perChannel = 3, skipShorts = false)
             .takeIf { it.size >= 6 }?.let { rows += Row("Mix dành cho bạn", it, big = true, id = "ytmusic:foryou", source = "ytmusic") }
         if (top.size >= 4) rows += Row("Bạn nghe nhiều nhất", top.take(30), id = "ytmusic:top", source = "ytmusic")
@@ -209,6 +210,7 @@ object YouTubeApi {
             rows += Row("Radio từ \"${s.title.take(36)}\"", l, id = "ytmusic:radio:${s.key}", source = "ytmusic")
         }
         liked.takeIf { it.isNotEmpty() }?.let { rows += Row("Bài hát đã thích trên YouTube", it, id = "ytmusic:liked", source = "ytmusic") }
+        library.takeIf { it.isNotEmpty() }?.let { rows += Row("Thư viện YouTube Music của bạn", it, id = "ytmusic:library", source = "ytmusic") }
         // Artists the viewer plays most: one row of their latest songs each comes from "Radio".
         recent.groupBy { it.author }.filterKeys { it.isNotBlank() }.entries.sortedByDescending { e -> e.value.sumOf { it.count } }
             .take(12).mapNotNull { e -> e.value.first().authorUrl?.let { u -> Item(u, e.key, kind = Kind.ARTIST, thumb = e.value.first().thumb) } }
