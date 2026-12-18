@@ -7,6 +7,7 @@ set -euo pipefail
 NOTES="${1:-}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 : "${AIO_SIGNING:?set AIO_SIGNING to the signing.properties path}"
+export AIO_GOOGLE="${AIO_GOOGLE:-$(dirname "$AIO_SIGNING")/google.properties}"
 cd "$ROOT"
 ./gradlew --no-daemon -q :app:assembleRelease
 APK=app/build/outputs/apk/release/app-release.apk
