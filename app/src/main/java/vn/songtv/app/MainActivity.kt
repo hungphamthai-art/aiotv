@@ -158,8 +158,18 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    private var lastDownAt = 0L
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (KeyHub.handler?.invoke(event) == true) return true
+        // Two quick presses of ▼ (not a held key) open the music player while music plays.
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && event.repeatCount == 0 &&
+            vn.songtv.app.data.Prefs.doubleDownOpen && !Nav.top.isFullscreen && PlayerManager.isReady &&
+            PlayerManager.current.value != null && PlayerManager.audioOnly.value) {
+            val now = event.eventTime
+            if (now - lastDownAt < 350) { lastDownAt = 0; Nav.openPlayer(); return true }
+            lastDownAt = now
+        }
         // Remote media keys work on every screen (the video screen's own player handles them there).
         if (event.action == KeyEvent.ACTION_DOWN && Nav.top != vn.songtv.app.ui.Screen.Video && PlayerManager.isReady && PlayerManager.current.value != null) {
             when (event.keyCode) {
@@ -232,6 +242,12 @@ private fun AppContent(onExit: () -> Unit) {
         },
         label = "gateway",
     ) { hub -> if (hub) vn.songtv.app.ui.screens.HubScreen() else AreaContent() }
+    // Floating now-playing card (when its position is a corner), above every non-fullscreen screen.
+    if (!top.isFullscreen) Box(Modifier.fillMaxSize().padding(24.dp)) {
+        val pos = vn.songtv.app.data.Prefs.miniPos
+        val align = when (pos) { "bl" -> Alignment.BottomStart; "bc" -> Alignment.BottomCenter; else -> Alignment.BottomEnd }
+        vn.songtv.app.ui.MiniPlayer(Modifier.align(align), floating = true)
+    }
 }
 
 @UnstableApi

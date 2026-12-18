@@ -1,5 +1,8 @@
 package vn.songtv.app.ui
 
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.foundation.layout.widthIn
 import vn.aio.core.designsystem.*
 import androidx.compose.animation.AnimatedVisibility
@@ -65,6 +68,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.window.Dialog
 import androidx.media3.common.util.UnstableApi
 import androidx.tv.material3.ClickableSurfaceDefaults
@@ -105,18 +109,20 @@ fun BrandMark(size: Dp, modifier: Modifier = Modifier) {
 /** Small "now playing" pill shown while browsing. */
 @UnstableApi
 @Composable
-fun MiniPlayer(modifier: Modifier = Modifier) {
+fun MiniPlayer(modifier: Modifier = Modifier, floating: Boolean = false) {
     val item by PlayerManager.current.collectAsState()
     val playing by PlayerManager.isPlaying.collectAsState()
     val audio by PlayerManager.audioOnly.collectAsState()
     val it = item ?: return
-    if (!audio || !vn.songtv.app.data.Prefs.miniPlayer) return
+    val prefs = vn.songtv.app.data.Prefs
+    if (!audio || !prefs.miniPlayer) return
+    // In the menu bar ("top") or floating in a corner — only the chosen one is shown.
+    if (floating != (prefs.miniPos != "top")) return
     val pal by vn.songtv.app.player.MusicTheme.current.collectAsState()
     val accent = androidx.compose.animation.animateColorAsState(pal.accent, androidx.compose.animation.core.tween(900), label = "mp").value
-    // Progress (polled; cheap) and a tiny live spectrum (only when real audio is measured).
     var progress by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     var frame by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
-    val vis = vn.songtv.app.data.Prefs.visualizer && vn.songtv.app.data.Prefs.perfMode < 2
+    val vis = prefs.visualizer && prefs.perfMode < 2
     androidx.compose.runtime.DisposableEffect(vis) { if (vis) vn.songtv.app.player.AudioSpectrum.acquire(); onDispose { if (vis) vn.songtv.app.player.AudioSpectrum.release() } }
     androidx.compose.runtime.LaunchedEffect(it.key) {
         while (true) {
@@ -126,12 +132,45 @@ fun MiniPlayer(modifier: Modifier = Modifier) {
         }
     }
     if (vis) androidx.compose.runtime.LaunchedEffect(Unit) { while (true) androidx.compose.runtime.withFrameNanos { t -> vn.songtv.app.player.AudioSpectrum.decay(); frame = t } }
-    // Compact "now playing" for the TOP bar: one press Up reaches it. Left part opens the player,
-    // the round button pauses / plays; a thin line under it shows the song's progress.
+
+    @Composable fun Bars() {
+        if (vis) androidx.compose.foundation.Canvas(Modifier.padding(start = 8.dp).size(16.dp, 16.dp)) {
+            frame
+            val b = vn.songtv.app.player.AudioSpectrum.bands
+            for (k in 0 until 4) {
+                val v = maxOf(b[k * 5], 0.08f); val h = size.height * v
+                drawRoundRect(accent, androidx.compose.ui.geometry.Offset(k * 4.2f * density, size.height - h), androidx.compose.ui.geometry.Size(2.8f * density, h), androidx.compose.ui.geometry.CornerRadius(1.4f * density))
+            }
+        }
+    }
+    @Composable fun ProgressLine(m: Modifier) {
+        Box(m.fillMaxWidth().height(2.dp).background(Color(0x22FFFFFF))) { Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(accent)) }
+    }
+
+    if (floating) {
+        // Floating card: display only (never takes focus from what you are browsing). Media keys
+        // control it; two quick ▼ open the player.
+        Column(modifier.width(320.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xE6101019))
+            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))) {
+            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                AsyncImage(it.thumb ?: thumbFor(it), null, Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+                Bars()
+                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                    PingPongText(it.title, MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
+                    Text(if (playing) "▼▼ mở trình nghe nhạc" else "Đã tạm dừng · ▼▼ để mở", style = MaterialTheme.typography.labelSmall, color = C.Text3, maxLines = 1)
+                }
+                Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, Modifier.padding(start = 8.dp).size(22.dp), tint = accent)
+            }
+            ProgressLine(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp))
+        }
+        return
+    }
+
+    // In the top bar: one press Up reaches it. Title glides back and forth; ◄◄ ▶/❚❚ ►► next to it.
     Row(modifier.height(40.dp), verticalAlignment = Alignment.CenterVertically) {
         Surface(
             onClick = { Nav.openPlayer() },
-            modifier = Modifier.height(40.dp),
+            modifier = Modifier.height(40.dp).weight(1f, fill = false).widthIn(min = 120.dp, max = 300.dp),
             shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(20.dp)),
             colors = ClickableSurfaceDefaults.colors(containerColor = Color(0x26FFFFFF), contentColor = C.Text, focusedContainerColor = Color.White, focusedContentColor = Color.Black),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
@@ -139,25 +178,18 @@ fun MiniPlayer(modifier: Modifier = Modifier) {
             Box {
                 Row(Modifier.padding(start = 4.dp, end = 12.dp).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
                     AsyncImage(it.thumb ?: thumbFor(it), null, Modifier.size(30.dp).clip(RoundedCornerShape(15.dp)), contentScale = ContentScale.Crop)
-                    if (vis) androidx.compose.foundation.Canvas(Modifier.padding(start = 8.dp).size(16.dp, 16.dp)) {
-                        frame
-                        val b = vn.songtv.app.player.AudioSpectrum.bands
-                        for (k in 0 until 4) {
-                            val v = maxOf(b[k * 5], 0.08f)
-                            val h = size.height * v
-                            drawRoundRect(accent, androidx.compose.ui.geometry.Offset(k * 4.2f * density, size.height - h), androidx.compose.ui.geometry.Size(2.8f * density, h), androidx.compose.ui.geometry.CornerRadius(1.4f * density))
-                        }
-                    }
-                    Text(it.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 8.dp).widthIn(max = 170.dp))
+                    Bars()
+                    PingPongText(it.title, MaterialTheme.typography.labelLarge, Modifier.padding(start = 8.dp))
                 }
-                Box(Modifier.align(Alignment.BottomStart).padding(horizontal = 14.dp).fillMaxWidth().height(2.dp).background(Color(0x22FFFFFF))) {
-                    Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(accent))
-                }
+                ProgressLine(Modifier.align(Alignment.BottomStart).padding(horizontal = 14.dp))
             }
         }
         Spacer(Modifier.width(6.dp))
+        RoundIcon(Icons.Rounded.SkipPrevious, { PlayerManager.previous() }, size = 34.dp)
+        Spacer(Modifier.width(4.dp))
         RoundIcon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, { PlayerManager.togglePlay() }, size = 38.dp)
+        Spacer(Modifier.width(4.dp))
+        RoundIcon(Icons.Rounded.SkipNext, { PlayerManager.next() }, size = 34.dp)
     }
 }
 

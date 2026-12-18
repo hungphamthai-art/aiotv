@@ -108,8 +108,8 @@ fun TopNav(overHero: Boolean, modifier: Modifier = Modifier) {
                     NavText(label, isSel, { Nav.tab(screen) }, if (isSel) Modifier.focusRequester(selected) else Modifier)
                 }
             }
-            Spacer(Modifier.weight(1f))
-            MiniPlayer()
+            // The now-playing bar gets whatever room is left (its title glides when it doesn't fit).
+            Box(Modifier.weight(1f).padding(start = 12.dp), contentAlignment = Alignment.CenterEnd) { MiniPlayer() }
             Spacer(Modifier.width(10.dp))
             NavIcon(Icons.Rounded.Search, "Tìm kiếm", current == Screen.Search) { prepareSearch(mode); Nav.tab(Screen.Search) }
             Spacer(Modifier.width(10.dp))

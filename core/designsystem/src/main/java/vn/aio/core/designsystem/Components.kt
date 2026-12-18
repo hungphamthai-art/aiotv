@@ -1,5 +1,9 @@
 package vn.aio.core.designsystem
 
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -249,3 +253,48 @@ val bottomScrim = Brush.verticalGradient(0f to Color.Transparent, 0.6f to C.Bg.c
 
 @Suppress("unused")
 val sp14 = 14.sp
+
+
+/**
+ * Text that does not fit glides to its end and back (pausing at both ends), so the whole title can
+ * be read; it stays still when it fits. Soft fades at the edges while it moves. Runs on the layer
+ * (no recomposition per frame) and keeps its rhythm across recompositions of the same text.
+ */
+@androidx.compose.runtime.Composable
+fun PingPongText(
+    text: String, style: androidx.compose.ui.text.TextStyle, modifier: Modifier = Modifier,
+    color: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified,
+    speedDpPerSec: Float = 34f, pauseMs: Int = 1400,
+) {
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val maxPx = with(density) { maxWidth.toPx() }
+        val textPx = androidx.compose.runtime.remember(text, style, maxPx) { measurer.measure(text, style, maxLines = 1, softWrap = false).size.width.toFloat() }
+        val overflow = textPx - maxPx
+        if (overflow <= 1f) { Text(text, style = style, color = color, maxLines = 1, softWrap = false); return@BoxWithConstraints }
+        val ms = ((overflow / density.density) / speedDpPerSec * 1000).toInt().coerceAtLeast(600)
+        val inf = androidx.compose.animation.core.rememberInfiniteTransition(label = "pp")
+        val f by inf.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(ms, delayMillis = pauseMs, easing = androidx.compose.animation.core.LinearEasing),
+            androidx.compose.animation.core.RepeatMode.Reverse), label = "f")
+        Box(
+            Modifier.fillMaxWidth().clipToBounds()
+                .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val e = (14 * density.density) / size.width
+                    val left = if (f > 0.02f) e else 0f; val right = if (f < 0.98f) e else 0f
+                    drawRect(androidx.compose.ui.graphics.Brush.horizontalGradient(
+                        0f to (if (left > 0) androidx.compose.ui.graphics.Color.Transparent else androidx.compose.ui.graphics.Color.Black),
+                        left.coerceAtLeast(0.001f) to androidx.compose.ui.graphics.Color.Black,
+                        (1f - right).coerceAtMost(0.999f) to androidx.compose.ui.graphics.Color.Black,
+                        1f to (if (right > 0) androidx.compose.ui.graphics.Color.Transparent else androidx.compose.ui.graphics.Color.Black)),
+                        blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+                },
+        ) {
+            Text(text, style = style, color = color, maxLines = 1, softWrap = false,
+                modifier = Modifier.wrapContentWidth(Alignment.Start, unbounded = true).graphicsLayer { translationX = -overflow * f })
+        }
+    }
+}

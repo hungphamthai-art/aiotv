@@ -72,6 +72,14 @@ object Prefs {
         get() = tick.intValue.let { sp.getInt("bassLevel", 0) }
         set(v) { sp.edit().putInt("bassLevel", v).apply(); bump() }
     // ---- Music experience ----
+    /** Where the now-playing bar sits: "top" (in the menu bar), "br", "bl", "bc" (floating at the bottom). */
+    var miniPos: String
+        get() = tick.intValue.let { sp.getString("miniPos", "top") ?: "top" }
+        set(v) { sp.edit().putString("miniPos", v).apply(); bump() }
+    /** Two quick presses of ▼ open the music player (while music plays). */
+    var doubleDownOpen: Boolean
+        get() = tick.intValue.let { sp.getBoolean("doubleDownOpen", true) }
+        set(v) { sp.edit().putBoolean("doubleDownOpen", v).apply(); bump() }
     /** "auto" = colours from the artwork, "nexora" = fixed brand violet, "locked" = a saved palette. */
     var musicTheme: String
         get() = tick.intValue.let { sp.getString("musicTheme", "auto") ?: "auto" }

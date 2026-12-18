@@ -219,7 +219,7 @@ fun NowPlayingScreen() {
                 horizontalAlignment = if (artMode) Alignment.CenterHorizontally else Alignment.Start) {
                 Record(art, accent, { angle }, if (artMode) 250.dp else 196.dp, Prefs.vinyl && !lite)
                 Spacer(Modifier.height(16.dp))
-                MarqueeText(cur.title, MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold, color = Color.White), Modifier.width(if (artMode) 520.dp else 400.dp))
+                vn.aio.core.designsystem.PingPongText(cur.title, MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), Modifier.width(if (artMode) 520.dp else 400.dp), color = Color.White)
                 Text(cur.author, style = MaterialTheme.typography.titleMedium, color = C.Text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(12.dp))
                 SeekBar(pos, dur, accent, Modifier.width(if (artMode) 520.dp else 390.dp))
