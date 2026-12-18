@@ -353,24 +353,28 @@ private fun GoogleHistorySection() {
     var msg by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     androidx.compose.runtime.DisposableEffect(open) {
-        if (open) vn.songtv.app.net.TakeoutReceiver.start(ctx.cacheDir)
+        if (open) {
+            vn.songtv.app.net.TakeoutReceiver.importer = { f ->
+                val res = vn.aio.provider.youtube.Takeout.read(f)
+                val items = res.history
+                if (items.isEmpty() && res.library.isEmpty()) error("không thấy lịch sử xem trong tệp. Khi xuất trên Google Takeout nhớ chọn \"lịch sử\" của YouTube.")
+                if (items.isNotEmpty()) vn.aio.core.data.Library.setGoogleHistory(items)
+                if (res.library.isNotEmpty()) vn.aio.core.data.Library.setGoogleMusicLibrary(res.library)
+                if (res.subscriptions.isNotEmpty()) vn.aio.core.data.Library.importChannels(res.subscriptions)
+                Cache.invalidate()
+                "Đã nhập ${items.count { it.kind == vn.aio.core.model.Kind.VIDEO }} video, ${items.count { it.kind == vn.aio.core.model.Kind.SONG }} bài nhạc đã nghe, " +
+                    "${res.library.size} bài trong thư viện nhạc và ${res.subscriptions.size} kênh đăng ký. Mở NEXORA PLAY để xem gợi ý."
+            }
+            vn.songtv.app.net.TakeoutReceiver.start(ctx.cacheDir)
+        }
         onDispose { if (open) vn.songtv.app.net.TakeoutReceiver.stop() }
     }
     LaunchedEffect(st) {
-        val r = st as? vn.songtv.app.net.TakeoutReceiver.State.Received ?: return@LaunchedEffect
-        msg = "Đang đọc tệp…"
-        msg = runCatching {
-            val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { vn.aio.provider.youtube.Takeout.read(r.file) }
-            val items = res.history
-            if (items.isEmpty() && res.library.isEmpty()) error("Không thấy lịch sử xem trong tệp. Kiểm tra đã chọn \"lịch sử\" của YouTube khi xuất.")
-            if (items.isNotEmpty()) vn.aio.core.data.Library.setGoogleHistory(items)
-            if (res.library.isNotEmpty()) vn.aio.core.data.Library.setGoogleMusicLibrary(res.library)
-            if (res.subscriptions.isNotEmpty()) vn.aio.core.data.Library.importChannels(res.subscriptions)
-            r.file.delete(); Cache.invalidate()
-            "Đã nhập ${items.count { it.kind == vn.aio.core.model.Kind.VIDEO }} video, ${items.count { it.kind == vn.aio.core.model.Kind.SONG }} bài nhạc đã nghe, " +
-                "${res.library.size} bài trong thư viện nhạc và ${res.subscriptions.size} kênh đăng ký. Gợi ý YouTube và Âm nhạc đã cập nhật."
-        }.getOrElse { it.message ?: "Không đọc được tệp." }
-        open = false
+        when (val x = st) {
+            is vn.songtv.app.net.TakeoutReceiver.State.Done -> { msg = x.message; open = false }
+            is vn.songtv.app.net.TakeoutReceiver.State.Importing -> msg = "Đang đọc tệp lịch sử… (10–40 giây, có thể rời màn hình này)"
+            else -> {}
+        }
     }
     Block("Lịch sử xem từ tài khoản Google",
         "Google không cho ứng dụng khác đọc thẳng lịch sử xem YouTube, nên lấy qua Google Takeout: tải bản xuất trên điện thoại rồi gửi sang TV bằng mã QR. Chỉ lưu trên TV này; gợi ý YouTube và Âm nhạc dựa vào lịch sử này, video đã thích và kênh đăng ký của tài khoản.") {
@@ -385,6 +389,7 @@ private fun GoogleHistorySection() {
                 is vn.songtv.app.net.TakeoutReceiver.State.Waiting -> x.url
                 is vn.songtv.app.net.TakeoutReceiver.State.Receiving -> x.url
                 is vn.songtv.app.net.TakeoutReceiver.State.Failed -> x.url
+                is vn.songtv.app.net.TakeoutReceiver.State.Importing -> x.url
                 else -> null
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -397,6 +402,7 @@ private fun GoogleHistorySection() {
                     Spacer(Modifier.height(8.dp))
                     Text(when (val x = st) {
                         is vn.songtv.app.net.TakeoutReceiver.State.Receiving -> "Đang nhận… ${x.mb} MB"
+                        is vn.songtv.app.net.TakeoutReceiver.State.Importing -> "Đã nhận tệp, đang đọc lịch sử…"
                         is vn.songtv.app.net.TakeoutReceiver.State.Failed -> x.message
                         else -> "Đang chờ tệp từ điện thoại…"
                     }, style = MaterialTheme.typography.titleSmall, color = C.Ice)

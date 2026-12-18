@@ -19,6 +19,9 @@ object TakeoutReceiver {
         data class Waiting(val url: String) : State
         data class Receiving(val url: String, val mb: Int) : State
         data class Received(val url: String, val file: File) : State
+        /** The file is being read and imported (independent of any screen). */
+        data class Importing(val url: String) : State
+        data class Done(val message: String) : State
         data class Failed(val url: String?, val message: String) : State
     }
 
@@ -26,9 +29,14 @@ object TakeoutReceiver {
     @Volatile private var server: ServerSocket? = null
     private const val MAX = 400L * 1024 * 1024
 
+    /** Reads and imports a received file; returns the message for the TV and the phone. Runs on the receiver thread. */
+    @Volatile var importer: ((File) -> String)? = null
+    /** Tests only: serve on this host instead of the Wi-Fi address. */
+    @Volatile internal var hostForTest: String? = null
+
     fun start(cacheDir: File) {
         if (server != null) return
-        val ip = lanIp() ?: run { state.value = State.Failed(null, "TV chưa kết nối Wi-Fi / mạng LAN."); return }
+        val ip = hostForTest ?: lanIp() ?: run { state.value = State.Failed(null, "TV chưa kết nối Wi-Fi / mạng LAN."); return }
         val token = ByteArray(6).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
         val ss = runCatching { ServerSocket(0) }.getOrElse { state.value = State.Failed(null, "Không mở được cổng: ${it.message}"); return }
         server = ss
@@ -43,7 +51,10 @@ object TakeoutReceiver {
         }, "takeout-receiver").apply { isDaemon = true }.start()
     }
 
-    fun stop() { runCatching { server?.close() }; server = null; if (state.value !is State.Received) state.value = State.Off }
+    fun stop() {
+        runCatching { server?.close() }; server = null
+        if (state.value !is State.Importing && state.value !is State.Done) state.value = State.Off
+    }
 
     private fun lanIp(): String? = runCatching {
         NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
@@ -52,7 +63,7 @@ object TakeoutReceiver {
     }.getOrNull()
 
     private fun handle(s: Socket, token: String, url: String, cacheDir: File) {
-        s.soTimeout = 60_000
+        s.soTimeout = 120_000
         val input = s.getInputStream().buffered()
         val head = StringBuilder()
         while (!head.endsWith("\r\n\r\n")) { val c = input.read(); if (c < 0) return; head.append(c.toChar()); if (head.length > 16_000) return }
@@ -79,8 +90,13 @@ object TakeoutReceiver {
             }
             if (left > 0) { reply("400 Bad Request", "text/plain", "Mất kết nối khi gửi."); state.value = State.Failed(url, "Mất kết nối khi gửi tệp."); return }
         }
-        reply("200 OK", "text/plain", "Đã gửi tới TV. Xem kết quả trên màn hình TV.")
-        state.value = State.Received(url, f)
+        // Import right here (not in a screen that may close or scroll away), then answer the phone
+        // with the result, so both screens say what happened.
+        state.value = State.Importing(url)
+        val msg = runCatching { importer?.invoke(f) ?: "Đã nhận tệp." }.getOrElse { "Lỗi: " + (it.message ?: it.javaClass.simpleName) }
+        runCatching { f.delete() }
+        state.value = if (msg.startsWith("Lỗi")) State.Failed(url, msg) else State.Done(msg)
+        reply("200 OK", "text/plain", msg)
     }
 
     private val PAGE = """<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -95,6 +111,6 @@ button{background:#8055FF;color:#fff;border:0;border-radius:24px;padding:12px 22
 <li>Chọn tệp .zip (hoặc watch-history.json / .html) ở dưới rồi bấm Gửi.</li></ol>
 <div class="box"><input id="f" type="file" accept=".zip,.json,.html"><br><button onclick="send()">Gửi tới TV</button><div id="s"></div></div>
 <script>function send(){var f=document.getElementById('f').files[0],s=document.getElementById('s');if(!f){s.textContent='Chưa chọn tệp.';return}
-s.textContent='Đang gửi '+(f.size/1048576).toFixed(1)+' MB…';fetch(location.pathname,{method:'POST',body:f}).then(function(r){return r.text()}).then(function(t){s.textContent=t}).catch(function(){s.textContent='Gửi thất bại, thử lại.'})}</script>
+s.textContent='Đang gửi '+(f.size/1048576).toFixed(1)+' MB rồi TV sẽ đọc tệp (có thể mất 10–40 giây), đừng đóng trang…';fetch(location.pathname,{method:'POST',body:f}).then(function(r){return r.text()}).then(function(t){s.textContent=t}).catch(function(){s.textContent='Gửi thất bại, thử lại.'})}</script>
 </body></html>"""
 }

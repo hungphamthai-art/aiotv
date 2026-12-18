@@ -219,6 +219,24 @@ fun SettingsScreen() {
                 }
             }
         }
+        item { Section("Nghe nhạc") }
+        item {
+            val t = when (Prefs.musicTheme) { "nexora" -> "Tím NEXORA"; "locked" -> "Đã khoá"; else -> "Theo ảnh bìa" }
+            Setting("Màu giao diện nhạc", t, "Theo ảnh bìa: màu nền, nút, thanh tiến trình, đĩa và sóng nhạc đổi theo từng bài. Khoá: giữ màu của bài đang phát.") {
+                Prefs.musicTheme = when (Prefs.musicTheme) { "auto" -> "nexora"; "nexora" -> { vn.songtv.app.player.MusicTheme.lockCurrent(); "locked" }; else -> "auto" }
+            }
+        }
+        item { Setting("Đĩa vinyl quay", onOff(Prefs.vinyl), "Đĩa than sau ảnh bìa, quay khi phát, chậm dần rồi dừng khi tạm dừng.") { Prefs.vinyl = !Prefs.vinyl } }
+        item { Setting("Sóng nhạc (visualizer)", onOff(Prefs.visualizer), "Lấy từ âm thanh thật đang phát. Không hiện khi âm thanh Dolby/DTS được chuyển thẳng ra ampli.") { Prefs.visualizer = !Prefs.visualizer } }
+        item { Setting("Nền chuyển động", onOff(Prefs.musicBgAnim), "Vùng sáng trôi chậm và hạt sáng, nhịp theo tiếng bass.") { Prefs.musicBgAnim = !Prefs.musicBgAnim } }
+        item { Setting("Lời bài hát tự cuộn", onOff(Prefs.lyricsAutoScroll), null) { Prefs.lyricsAutoScroll = !Prefs.lyricsAutoScroll } }
+        item { Setting("Thanh nhạc đang phát trên menu", onOff(Prefs.miniPlayer), "Ảnh bìa, tên bài, tiến trình và nút dừng/phát ở thanh trên cùng.") { Prefs.miniPlayer = !Prefs.miniPlayer } }
+        item {
+            val v = when (Prefs.musicScreen) { "queue" -> "Hàng chờ"; "art" -> "Ảnh bìa"; else -> "Lời bài hát" }
+            Setting("Màn hình nhạc mặc định", v, "Bên phải màn hình đang phát.") {
+                Prefs.musicScreen = when (Prefs.musicScreen) { "lyrics" -> "queue"; "queue" -> "art"; else -> "lyrics" }
+            }
+        }
         item { Section("Phim & Series") }
         item { Setting("Trailer động ở ảnh nền", onOff(Prefs.heroTrailer), "Dừng trên một phim 2,5 giây thì trailer tự phát (tắt tiếng) như Netflix. Tắt ở chế độ Mượt nhất.") { Prefs.heroTrailer = !Prefs.heroTrailer } }
         item { Section("Phụ đề & âm thanh") }

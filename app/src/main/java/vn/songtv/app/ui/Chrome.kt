@@ -110,21 +110,50 @@ fun MiniPlayer(modifier: Modifier = Modifier) {
     val playing by PlayerManager.isPlaying.collectAsState()
     val audio by PlayerManager.audioOnly.collectAsState()
     val it = item ?: return
-    if (!audio) return
-    // Compact "now playing" for the TOP bar: one press Up reaches it (it used to sit bottom-right,
-    // behind every row). Left part opens the player, the round button pauses/plays.
-    Row(modifier.height(38.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (!audio || !vn.songtv.app.data.Prefs.miniPlayer) return
+    val pal by vn.songtv.app.player.MusicTheme.current.collectAsState()
+    val accent = androidx.compose.animation.animateColorAsState(pal.accent, androidx.compose.animation.core.tween(900), label = "mp").value
+    // Progress (polled; cheap) and a tiny live spectrum (only when real audio is measured).
+    var progress by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var frame by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    val vis = vn.songtv.app.data.Prefs.visualizer && vn.songtv.app.data.Prefs.perfMode < 2
+    androidx.compose.runtime.DisposableEffect(vis) { if (vis) vn.songtv.app.player.AudioSpectrum.acquire(); onDispose { if (vis) vn.songtv.app.player.AudioSpectrum.release() } }
+    androidx.compose.runtime.LaunchedEffect(it.key) {
+        while (true) {
+            val d = PlayerManager.exo.duration
+            progress = if (d > 0) (PlayerManager.exo.currentPosition.toFloat() / d).coerceIn(0f, 1f) else 0f
+            kotlinx.coroutines.delay(500)
+        }
+    }
+    if (vis) androidx.compose.runtime.LaunchedEffect(Unit) { while (true) androidx.compose.runtime.withFrameNanos { t -> vn.songtv.app.player.AudioSpectrum.decay(); frame = t } }
+    // Compact "now playing" for the TOP bar: one press Up reaches it. Left part opens the player,
+    // the round button pauses / plays; a thin line under it shows the song's progress.
+    Row(modifier.height(40.dp), verticalAlignment = Alignment.CenterVertically) {
         Surface(
             onClick = { Nav.openPlayer() },
-            modifier = Modifier.height(38.dp),
-            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(19.dp)),
+            modifier = Modifier.height(40.dp),
+            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(20.dp)),
             colors = ClickableSurfaceDefaults.colors(containerColor = Color(0x26FFFFFF), contentColor = C.Text, focusedContainerColor = Color.White, focusedContentColor = Color.Black),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
         ) {
-            Row(Modifier.padding(start = 4.dp, end = 12.dp).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
-                AsyncImage(it.thumb ?: thumbFor(it), null, Modifier.size(30.dp).clip(RoundedCornerShape(15.dp)), contentScale = ContentScale.Crop)
-                Text(it.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 8.dp).widthIn(max = 170.dp))
+            Box {
+                Row(Modifier.padding(start = 4.dp, end = 12.dp).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
+                    AsyncImage(it.thumb ?: thumbFor(it), null, Modifier.size(30.dp).clip(RoundedCornerShape(15.dp)), contentScale = ContentScale.Crop)
+                    if (vis) androidx.compose.foundation.Canvas(Modifier.padding(start = 8.dp).size(16.dp, 16.dp)) {
+                        frame
+                        val b = vn.songtv.app.player.AudioSpectrum.bands
+                        for (k in 0 until 4) {
+                            val v = maxOf(b[k * 5], 0.08f)
+                            val h = size.height * v
+                            drawRoundRect(accent, androidx.compose.ui.geometry.Offset(k * 4.2f * density, size.height - h), androidx.compose.ui.geometry.Size(2.8f * density, h), androidx.compose.ui.geometry.CornerRadius(1.4f * density))
+                        }
+                    }
+                    Text(it.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 8.dp).widthIn(max = 170.dp))
+                }
+                Box(Modifier.align(Alignment.BottomStart).padding(horizontal = 14.dp).fillMaxWidth().height(2.dp).background(Color(0x22FFFFFF))) {
+                    Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(accent))
+                }
             }
         }
         Spacer(Modifier.width(6.dp))

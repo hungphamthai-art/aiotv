@@ -189,6 +189,14 @@ object PlayerManager {
                 super.buildTextRenderers(context, output, outputLooper, extensionRendererMode, out)
                 out.forEach { (it as? androidx.media3.exoplayer.text.TextRenderer)?.experimentalSetLegacyDecodingEnabled(true) }
             }
+            // Taps decoded PCM for the music visualizer (real audio, not simulated); passthrough
+            // (Dolby / DTS to a receiver) never reaches processors, so it is left untouched.
+            override fun buildAudioSink(context: android.content.Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): androidx.media3.exoplayer.audio.AudioSink =
+                androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(androidx.media3.exoplayer.audio.TeeAudioProcessor(AudioSpectrum)))
+                    .build()
         }.setEnableDecoderFallback(true)
         exo = ExoPlayer.Builder(ctx, renderers)
             .setAudioAttributes(
@@ -300,6 +308,27 @@ object PlayerManager {
     fun addToQueue(item: Item) {
         if (queue.value.isEmpty()) { playOne(item); return }
         queue.value = queue.value + item
+    }
+
+    /** Queue editing (Now Playing → Hàng chờ). The playing song keeps playing. */
+    fun removeFromQueue(i: Int) {
+        val q = queue.value.toMutableList(); if (i !in q.indices || i == index.value) return
+        q.removeAt(i); queue.value = q; if (i < index.value) index.value--
+    }
+
+    fun moveInQueue(i: Int, by: Int) {
+        val q = queue.value.toMutableList(); val j = i + by
+        if (i !in q.indices || j !in q.indices) return
+        val it = q.removeAt(i); q.add(j, it); queue.value = q
+        index.value = when (index.value) { i -> j; j -> i; else -> index.value }
+    }
+
+    /** Moves queue item [i] right after the playing one. */
+    fun playNextFromQueue(i: Int) {
+        val cur = index.value; if (i == cur || i == cur + 1) return
+        val q = queue.value.toMutableList(); if (i !in q.indices) return
+        val it = q.removeAt(i); val at = if (i < cur) cur else cur + 1
+        q.add(at, it); queue.value = q; if (i < cur) index.value--
     }
 
     fun skipTo(i: Int) {

@@ -19,6 +19,7 @@
     <!-- usesCleartextTraffic: the viewer's own Jellyfin/Navidrome servers on the home network, IPTV
          playlists and radio streams are very often plain http. AIO TV's own services use https. -->
     <application
+        android:largeHeap="true"
         android:name=".App"
         android:allowBackup="true"
         android:banner="@drawable/banner"

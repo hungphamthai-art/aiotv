@@ -64,6 +64,34 @@ object Prefs {
     var ytRecord: Boolean
         get() = tick.intValue.let { sp.getBoolean("ytRecord", true) }
         set(v) { sp.edit().putBoolean("ytRecord", v).apply(); bump() }
+    // ---- Music experience ----
+    /** "auto" = colours from the artwork, "nexora" = fixed brand violet, "locked" = a saved palette. */
+    var musicTheme: String
+        get() = tick.intValue.let { sp.getString("musicTheme", "auto") ?: "auto" }
+        set(v) { sp.edit().putString("musicTheme", v).apply(); bump() }
+    var musicLocked: IntArray?
+        get() = tick.intValue.let { sp.getString("musicLocked", null)?.split(",")?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == 3 }?.toIntArray() }
+        set(v) { sp.edit().putString("musicLocked", v?.joinToString(",")).apply(); bump() }
+    var vinyl: Boolean
+        get() = tick.intValue.let { sp.getBoolean("vinyl", true) }
+        set(v) { sp.edit().putBoolean("vinyl", v).apply(); bump() }
+    var visualizer: Boolean
+        get() = tick.intValue.let { sp.getBoolean("visualizer", true) }
+        set(v) { sp.edit().putBoolean("visualizer", v).apply(); bump() }
+    var musicBgAnim: Boolean
+        get() = tick.intValue.let { sp.getBoolean("musicBgAnim", true) }
+        set(v) { sp.edit().putBoolean("musicBgAnim", v).apply(); bump() }
+    var lyricsAutoScroll: Boolean
+        get() = tick.intValue.let { sp.getBoolean("lyricsAutoScroll", true) }
+        set(v) { sp.edit().putBoolean("lyricsAutoScroll", v).apply(); bump() }
+    var miniPlayer: Boolean
+        get() = tick.intValue.let { sp.getBoolean("miniPlayer", true) }
+        set(v) { sp.edit().putBoolean("miniPlayer", v).apply(); bump() }
+    /** Right side of Now Playing: "lyrics", "queue" or "art" (artwork / vinyl only). */
+    var musicScreen: String
+        get() = tick.intValue.let { sp.getString("musicScreen", "lyrics") ?: "lyrics" }
+        set(v) { sp.edit().putString("musicScreen", v).apply(); bump() }
+
     /** One-time clean-up done (see App: YouTube history inside the app cleared in 2.2.0). */
     var ytLocalCleared: Boolean
         get() = sp.getBoolean("ytLocalCleared", false)

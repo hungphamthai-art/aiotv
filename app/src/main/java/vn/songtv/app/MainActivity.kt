@@ -164,6 +164,8 @@ class MainActivity : ComponentActivity() {
         if (event.action == KeyEvent.ACTION_DOWN && Nav.top != vn.songtv.app.ui.Screen.Video && PlayerManager.isReady && PlayerManager.current.value != null) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> { PlayerManager.togglePlay(); return true }
+                // "Music" key on remotes that have one: straight to the player.
+                KeyEvent.KEYCODE_MUSIC -> { Nav.openPlayer(); return true }
                 KeyEvent.KEYCODE_MEDIA_PLAY -> { PlayerManager.exo.play(); return true }
                 KeyEvent.KEYCODE_MEDIA_PAUSE -> { PlayerManager.exo.pause(); return true }
                 KeyEvent.KEYCODE_MEDIA_NEXT -> { PlayerManager.next(); return true }
