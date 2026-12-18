@@ -1,5 +1,8 @@
 package vn.songtv.app.ui.screens
 
+import androidx.compose.ui.zIndex
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.focus.onFocusChanged
@@ -285,7 +288,9 @@ private val keep = Modifier.clip(RoundedCornerShape(1.dp))
 @Composable
 private fun LabeledRound(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, active: Boolean = false) {
     var focused by remember { mutableStateOf(false) }
-    Box(contentAlignment = Alignment.TopCenter) {
+    // Fixed 46 dp box: the label is drawn below it as an overlay (unbounded, outside the layout),
+    // so focusing a button never pushes anything on the page (it used to make the page jump).
+    Box(Modifier.size(46.dp), contentAlignment = Alignment.TopCenter) {
         Surface(
             onClick = onClick, modifier = modifier.size(46.dp).onFocusChanged { f -> focused = f.isFocused }
                 .border(1.5.dp, if (active) C.Accent else Color(0x99FFFFFF), androidx.compose.foundation.shape.CircleShape),
@@ -294,8 +299,9 @@ private fun LabeledRound(icon: androidx.compose.ui.graphics.vector.ImageVector, 
                 focusedContainerColor = Color.White, focusedContentColor = Color.Black),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1.1f),
         ) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { androidx.tv.material3.Icon(icon, label, Modifier.size(22.dp)) } }
-        if (focused) Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1,
-            modifier = Modifier.padding(top = 52.dp).background(Color(0xCC000000), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
+        if (focused) Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1, softWrap = false,
+            modifier = Modifier.wrapContentSize(Alignment.TopCenter, unbounded = true).offset(y = 54.dp).zIndex(2f)
+                .background(Color(0xCC000000), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
     }
 }
 

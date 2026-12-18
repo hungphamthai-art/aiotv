@@ -108,6 +108,10 @@ class HeroState {
     var pending by mutableStateOf<Item?>(null)
     /** true while focus is on the top bar or the hero buttons (big hero, rows pushed down). */
     var atTop by mutableStateOf(true)
+    /** A trailer is on screen (the featured rotation waits for it). */
+    var trailerPlaying by mutableStateOf(false)
+    /** What the trailer is doing, shown in the hero corner ("Đang tải trailer…", or why it can't play). */
+    var trailerStatus by mutableStateOf<String?>(null)
 }
 
 /**
@@ -172,9 +176,10 @@ private fun HeroBrowse(rows: List<DataRow>, progressRowTitle: String?) {
         (rows.firstOrNull { r -> r.id.contains("popular") } ?: rows.firstOrNull { r -> r.items.count { it.isTitle && it.backdrop != null } >= 5 })
             ?.items?.filter { it.isTitle && it.backdrop != null }?.take(10).orEmpty()
     }
-    LaunchedEffect(hero.atTop, hero.item?.key) {
-        if (!hero.atTop || featured.size < 2) return@LaunchedEffect
-        delay(if (Prefs.heroTrailer) 26_000 else 9_000)
+    LaunchedEffect(hero.atTop, hero.item?.key, hero.trailerPlaying) {
+        // Never cut a trailer: rotate only when none is playing (after it ends, 9 s later).
+        if (!hero.atTop || featured.size < 2 || hero.trailerPlaying) return@LaunchedEffect
+        delay(if (Prefs.heroTrailer && hero.trailerStatus == null) 14_000 else 9_000)
         val i = featured.indexOfFirst { it.key == hero.item?.key }
         hero.item = featured[(i + 1) % featured.size]
     }
@@ -257,38 +262,61 @@ private fun HeroTrailer(hero: HeroState): Boolean {
     val ctx = LocalContext.current
     val item = hero.item
     var showing by remember { mutableStateOf(false) }
-    // Never over music that is playing (the trailer is muted, but it would still take focus away).
-    val enabled = Prefs.heroTrailer && vn.aio.core.designsystem.Motion.level != 3 && !(PlayerManager.audioOnly.value && PlayerManager.isPlaying.value)
+    LaunchedEffect(showing) { hero.trailerPlaying = showing }
+    // Never over music that is playing (the trailer is muted, but two players would compete).
+    val musicOn = PlayerManager.audioOnly.collectAsState().value && PlayerManager.isPlaying.collectAsState().value
+    val enabled = Prefs.heroTrailer && !musicOn
+    // "Mượt nhất" keeps trailers but at 480p (lighter to decode next to the UI).
+    val maxH = if (vn.aio.core.designsystem.Motion.level == 3) 480 else 720
     val player = remember {
         androidx.media3.exoplayer.ExoPlayer.Builder(ctx).build().apply { volume = 0f; repeatMode = androidx.media3.common.Player.REPEAT_MODE_OFF }
     }
+    var fallback by remember { mutableStateOf<(() -> Unit)?>(null) }
     DisposableEffect(Unit) {
         val l = object : androidx.media3.common.Player.Listener {
-            override fun onRenderedFirstFrame() { showing = true }
+            override fun onRenderedFirstFrame() { showing = true; hero.trailerStatus = null }
             override fun onPlaybackStateChanged(state: Int) { if (state == androidx.media3.common.Player.STATE_ENDED) showing = false }
-            override fun onPlayerError(error: androidx.media3.common.PlaybackException) { showing = false }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                showing = false
+                // First try failed (adaptive streams): one retry with the plain muxed stream.
+                val f = fallback; fallback = null
+                if (f != null) f() else hero.trailerStatus = "Không phát được trailer (${error.errorCodeName.removePrefix("ERROR_CODE_").lowercase()})"
+            }
         }
         player.addListener(l)
-        onDispose { player.removeListener(l); player.release() }
+        onDispose { player.removeListener(l); player.release(); hero.trailerPlaying = false }
     }
     LaunchedEffect(item?.key, enabled) {
-        showing = false
+        showing = false; fallback = null
         player.stop(); player.clearMediaItems()
+        hero.trailerStatus = when {
+            !Prefs.heroTrailer -> null
+            musicOn -> "Trailer tạm tắt khi đang nghe nhạc"
+            else -> null
+        }
         if (!enabled || item == null || !item.isTitle) return@LaunchedEffect
-        delay(2500)
+        delay(2000)
+        hero.trailerStatus = "Đang tải trailer…"
         // Catalog entries rarely carry the trailer; the title's details (Cinemeta meta) usually do.
         val yt = item.trailerYt ?: runCatching { Media.details(item).let { d -> d.item.trailerYt ?: d.trailers.firstOrNull() } }.getOrNull()
-            ?: return@LaunchedEffect
+        if (yt == null) { hero.trailerStatus = null; return@LaunchedEffect }
+        val si = runCatching { vn.aio.provider.youtube.YouTubeApi.stream("https://www.youtube.com/watch?v=$yt") }
+            .getOrElse { e -> hero.trailerStatus = "Không tải được trailer: ${e.message?.take(60) ?: "lỗi mạng"}"; return@LaunchedEffect }
+        val md = androidx.media3.common.MediaItem.Builder().setMediaId(yt).build()
+        val playMuxed = {
+            val src = vn.songtv.app.player.Resolver.muxedSource(si, md)
+            if (src != null) { player.setMediaSource(src); player.prepare(); player.playWhenReady = true }
+            else hero.trailerStatus = "Trailer không có luồng phát phù hợp"
+        }
         runCatching {
-            val si = vn.aio.provider.youtube.YouTubeApi.stream("https://www.youtube.com/watch?v=$yt")
-            val md = androidx.media3.common.MediaItem.Builder().setMediaId(yt).build()
-            val choice = vn.songtv.app.player.Resolver.build(si, false, 720, md)
+            val choice = vn.songtv.app.player.Resolver.build(si, false, maxH, md)
+            fallback = playMuxed
             player.setMediaSource(choice.source)
             player.prepare(); player.playWhenReady = true
-        }
+        }.onFailure { playMuxed() }
     }
     val alpha by animateFloatAsState(if (showing) 1f else 0f, tween(700), label = "trailer")
-    if (enabled) androidx.compose.ui.viewinterop.AndroidView(
+    if (Prefs.heroTrailer) androidx.compose.ui.viewinterop.AndroidView(
         factory = { c -> android.view.TextureView(c).also { player.setVideoTextureView(it) } },
         modifier = Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha }.drawWithCache {
             // same scrims over the moving picture so the text stays readable
@@ -461,6 +489,7 @@ private fun HeroCorner(hero: HeroState, trailerOn: Boolean, modifier: Modifier) 
     val item = hero.item ?: return
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (trailerOn) Chip("Đang phát trailer (tắt tiếng)", Color(0xFFDDE3EE))
+        else hero.trailerStatus?.let { st -> Chip(st, Color(0xFFB8BED0)) }
         item.rating?.takeIf { item.isTitle }?.let { r ->
             Row(
                 Modifier.background(Color(0x99000000), RoundedCornerShape(8.dp)).border(1.dp, Color(0x40F5C518), RoundedCornerShape(8.dp))

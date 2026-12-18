@@ -320,9 +320,13 @@ fun VideoScreen() {
 private fun VideoPanel(item: Item?, related: List<Item>, focusNext: Boolean, openDrawer: (String) -> Unit, close: () -> Unit) {
     val first = remember { FocusRequester() }
     val nextFocus = remember { FocusRequester() }
-    // YouTube: what YouTube lists next. Films: the next episodes of the series.
-    val episodes = remember(item) { if (related.isEmpty()) PlayerManager.upNextEpisodes() else emptyList() }
-    val upNext = related.ifEmpty { episodes }
+    // YouTube: what YouTube lists next. Series: every episode of the season (earlier ones too),
+    // the current one marked, focus on the next one.
+    val season = remember(item) { if (related.isEmpty()) PlayerManager.seasonEpisodes() else emptyList<Item>() to -1 }
+    val upNext = related.ifEmpty { season.first }
+    val curIdx = season.second
+    val focusIdx = if (related.isNotEmpty()) 0 else (curIdx + 1).coerceAtMost(upNext.lastIndex).coerceAtLeast(0)
+    val rowState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = (focusIdx - 1).coerceAtLeast(0))
     LaunchedEffect(focusNext) {
         delay(120)
         runCatching { if (focusNext && upNext.isNotEmpty()) nextFocus.requestFocus() else first.requestFocus() }
@@ -340,20 +344,24 @@ private fun VideoPanel(item: Item?, related: List<Item>, focusNext: Boolean, ope
         Spacer(Modifier.height(14.dp))
         // Up next: big thumbnails with full titles, first so Up lands here.
         if (upNext.isNotEmpty()) {
-            Text(if (related.isNotEmpty()) "Tiếp theo" else "Tập tiếp theo", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            Text(if (related.isNotEmpty()) "Tiếp theo" else "Các tập · mùa này", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = C.Text, modifier = Modifier.padding(start = 48.dp, bottom = 8.dp))
             CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rememberPivot(48.dp)) {
                 androidx.compose.foundation.lazy.LazyRow(
-                    Modifier.focusRestorer(nextFocus),
+                    Modifier.focusRestorer(nextFocus), state = rowState,
                     contentPadding = PaddingValues(horizontal = 48.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
                     items(upNext.size, key = { i -> upNext[i].url + i }) { i ->
                         val it = upNext[i]
-                        YtCard(it, -1f, {
-                            close()
-                            if (related.isNotEmpty()) PlayerManager.playOne(it, audio = false) else PlayerManager.playEpisode(it)
-                        }, { Nav.menuFor.value = it }, if (i == 0) Modifier.focusRequester(nextFocus) else Modifier)
+                        Box {
+                            YtCard(it, -1f, {
+                                close()
+                                if (related.isNotEmpty()) PlayerManager.playOne(it, audio = false) else if (i != curIdx) PlayerManager.playEpisode(it)
+                            }, { Nav.menuFor.value = it }, if (i == focusIdx) Modifier.focusRequester(nextFocus) else Modifier)
+                            if (related.isEmpty() && i == curIdx) Text("Đang xem", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = Color.White,
+                                modifier = Modifier.padding(8.dp).background(C.Accent, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
+                        }
                     }
                 }
             }

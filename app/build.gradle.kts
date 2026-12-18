@@ -22,8 +22,8 @@ android {
         applicationId = "vn.songtv.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 28
-        versionName = "2.5.0"
+        versionCode = 30
+        versionName = "2.5.2"
     }
 
     // P1: the signing key lives OUTSIDE the source tree. Path and passwords come from a private

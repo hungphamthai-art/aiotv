@@ -247,8 +247,8 @@ object PlayerManager {
             override fun isCommandAvailable(command: Int) =
                 availableCommands.contains(command)
 
-            override fun hasNextMediaItem() = index.value < queue.value.size - 1
-            override fun hasPreviousMediaItem() = index.value > 0
+            override fun hasNextMediaItem() = index.value < queue.value.size - 1 || upNextEpisodes().isNotEmpty()
+            override fun hasPreviousMediaItem() = index.value > 0 || seasonEpisodes().second > 0
             override fun seekToNext() = next()
             override fun seekToNextMediaItem() = next()
             override fun seekToPrevious() = previous()
@@ -338,12 +338,15 @@ object PlayerManager {
     }
 
     fun next() {
+        if (episodeStep(1)) return
         if (index.value < queue.value.size - 1) { index.value++; load() }
         else if (repeat.value == 1 && queue.value.isNotEmpty()) { index.value = 0; load() }
         else autoplayNext()
     }
 
     fun previous() {
+        // Series: past the first seconds ⏮ restarts the episode, otherwise it goes to the previous one.
+        if (exo.currentPosition <= 5_000 && episodeStep(-1)) return
         if (exo.currentPosition > 5_000 || index.value <= 0) exo.seekTo(0)
         else { index.value--; load() }
     }
@@ -617,11 +620,30 @@ object PlayerManager {
     /** Back on the countdown: stay here. */
     fun cancelUpNext() { upNextJob?.cancel(); upNext.value = null }
 
-    /** Episodes after the one playing (the player's "Tiếp theo" row for series). */
+    /** Episodes after the one playing. */
     fun upNextEpisodes(): List<Item> {
         val cur = current.value ?: return emptyList()
         val i = episodes.indexOfFirst { it.key == cur.key }
         return if (i < 0) emptyList() else episodes.drop(i + 1).take(20)
+    }
+
+    /** Every episode of the season being watched (earlier ones too) and the index of the current one. */
+    fun seasonEpisodes(): Pair<List<Item>, Int> {
+        val cur = current.value ?: return emptyList<Item>() to -1
+        val i = episodes.indexOfFirst { it.key == cur.key }
+        if (i < 0) return emptyList<Item>() to -1
+        val season = Regex(""":(\d+):\d+$""").find(cur.url)?.groupValues?.get(1)
+        val list = episodes.filter { e -> Regex(""":(\d+):\d+$""").find(e.url)?.groupValues?.get(1) == season }
+        return list to list.indexOfFirst { it.key == cur.key }
+    }
+
+    /** ⏭ / ⏮ while watching a series: the next / previous episode (same add-on). */
+    private fun episodeStep(by: Int): Boolean {
+        val cur = current.value ?: return false
+        val i = episodes.indexOfFirst { it.key == cur.key }
+        if (i < 0) return false
+        val ep = episodes.getOrNull(i + by) ?: return false
+        cancelUpNext(); playEpisode(ep); return true
     }
 
     /** Play [ep] of the current series, staying on the add-on used for this one (Stremio's binge group). */

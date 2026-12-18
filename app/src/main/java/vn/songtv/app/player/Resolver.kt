@@ -261,6 +261,12 @@ object Resolver {
     }
 
     /** YouTube captions as external subtitles for the Subs engine (manual first, then auto). */
+    /** The legacy muxed stream (video + audio in one file, ≤360p): the safest thing to play. */
+    fun muxedSource(info: StreamInfo, item: MediaItem): MediaSource? {
+        val muxed = info.videoStreams.filter { !it.isVideoOnly && it.isUrl }.maxByOrNull { it.height } ?: return null
+        return ProgressiveMediaSource.Factory(progressiveFactory).createMediaSource(item.buildUpon().setUri(muxed.content).build())
+    }
+
     fun youtubeSubtitles(info: StreamInfo): List<vn.aio.core.model.SubtitleRef> =
         (info.subtitles ?: emptyList())
             .filter { it.isUrl && !it.content.isNullOrEmpty() && it.format == MediaFormat.VTT }
