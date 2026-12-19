@@ -1,0 +1,8 @@
+{
+ "versionCode": 46,
+ "versionName": "2.9.0",
+ "notes": "2.9.0: Sửa hàng nút khi xem phim/YouTube bị tràn mất nút; chuyển video ⇄ nhạc không khựng; nhạc: Back ẩn nút trước, nút không nhảy khi di chuyển, lời theo câu (không đoán chữ), chỉnh đồng bộ lời từng bài, thông số âm thanh thật, 6 cảnh mới theo thể loại, 12 preset, chế độ hiệu năng tự động",
+ "apk": "AIO-TV.apk",
+ "sha256": "43246862f22104e60e8ba90995293c92fd7754321eb67dd7fc57816b4103e4d0",
+ "size": 54175262
+}
