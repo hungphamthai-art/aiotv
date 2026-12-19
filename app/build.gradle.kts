@@ -22,8 +22,8 @@ android {
         applicationId = "vn.songtv.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 45
-        versionName = "2.8.1"
+        versionCode = 46
+        versionName = "2.9.0"
         // Android TV boxes are ARM; the x86 copies of the on-device ML libraries (translation,
         // artwork labelling) were ~60 MB of the APK for emulators only.
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }

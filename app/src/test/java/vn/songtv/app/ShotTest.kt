@@ -138,6 +138,17 @@ class ShotTest {
         key(c2, android.view.KeyEvent.KEYCODE_DPAD_DOWN); snap(c2, dir, "player_3", 60)
         key(c2, android.view.KeyEvent.KEYCODE_DPAD_UP); snap(c2, dir, "player_3_up", 20)
         c2.pause().stop().destroy()
+
+        // YouTube video: like/dislike/comments/subscribe + subtitle/audio/quality pills in one row.
+        val c4 = Robolectric.buildActivity(MainActivity::class.java).setup()
+        repeat(260) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)) }
+        vn.songtv.app.player.PlayerManager.current.value = vn.aio.core.model.Item("https://www.youtube.com/watch?v=abcdefghijk",
+            "Một video YouTube có tiêu đề rất dài để thử hàng nút điều khiển bên dưới", "Kênh Âm Nhạc Rất Dài Tên",
+            authorUrl = "https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv", kind = vn.aio.core.model.Kind.VIDEO, backdrop = bd, thumb = bd)
+        c4.get().setContent { vn.aio.core.designsystem.AppTheme { vn.songtv.app.ui.screens.VideoScreen() } }
+        snap(c4, dir, "player_yt_0", 30)
+        key(c4, android.view.KeyEvent.KEYCODE_DPAD_UP); snap(c4, dir, "player_yt_1", 20)
+        c4.pause().stop().destroy()
     }
 
     /** Music Now Playing: every layout and the panels (artwork background: no GPU here). */
@@ -163,7 +174,7 @@ class ShotTest {
         repeat(260) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)) }
         vn.songtv.app.player.PlayerManager.current.value = song
         vn.songtv.app.ui.Nav.enter(vn.songtv.app.ui.Mode.YOUTUBE)
-        for (l in listOf("center", "split", "floating", "gallery", "ambient")) {
+        for (l in listOf("center", "split", "floating", "gallery", "artwork", "ambient")) {
             vn.songtv.app.data.Prefs.npLayout = l
             vn.songtv.app.ui.Nav.go(vn.songtv.app.ui.Screen.NowPlaying)
             snap(c, dir, "music_$l", 90)
@@ -177,7 +188,7 @@ class ShotTest {
         // Panels.
         vn.songtv.app.player.PlayerManager.queue.value = listOf(song) + (1..7).map { vn.aio.core.model.Item("https://music.youtube.com/watch?v=abcdefghij$it", listOf("Phố Cũ Còn Anh", "Ngày Mai Người Ta Lấy Chồng", "Chill Cùng Mưa", "Đêm Lang Thang", "Tháng Tư Là Lời Nói Dối Của Em", "Lofi Ru Ngủ", "Hẹn Em Ở Lần Yêu Thứ 2")[it - 1], "Nexora Sessions", kind = vn.aio.core.model.Kind.SONG, thumb = bd) }
         vn.songtv.app.data.Prefs.npLayout = "split"
-        for (p in listOf("settings", "scenes", "story", "queue")) {
+        for (p in listOf("settings", "scenes", "story", "queue", "sync")) {
             vn.songtv.app.ui.screens.panelForTest = p
             val c3 = Robolectric.buildActivity(MainActivity::class.java).setup()
             c3.get().setContent { vn.aio.core.designsystem.AppTheme { vn.songtv.app.ui.screens.NowPlayingScreen() } }

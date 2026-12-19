@@ -57,13 +57,18 @@ class MusicEngineTest {
         assertEquals(Genre.LOFI, MusicMood.genreOf(Item("u", "Mưa Đêm (Lofi Chill)", "x", kind = Kind.SONG)))
         assertEquals(Genre.EDM, MusicMood.genreOf(Item("u", "Ai Chung Tình Được Mãi (Remix)", "y", kind = Kind.SONG)))
         assertEquals(null, MusicMood.genreOf(Item("u", "Nơi này có anh", "Sơn Tùng", kind = Kind.SONG)))
+        // Whole words only: "Lost" is not "ost", "Rockstar" is not rock.
+        assertEquals(null, MusicMood.genreOf(Item("u", "Lost Stars", "Adam Levine", kind = Kind.SONG)))
+        assertEquals(null, MusicMood.genreOf(Item("u", "Rockstar", "Post Malone", kind = Kind.SONG)))
+        assertEquals(Genre.AMBIENT, MusicMood.genreOf(Item("u", "Hạ Còn Vương Nắng (OST)", "x", kind = Kind.SONG)))
+        assertEquals(Genre.CITYPOP, MusicMood.genreOf(Item("u", "Plastic Love (City Pop)", "Mariya Takeuchi", kind = Kind.SONG)))
     }
 
     /** Every scene is a complete GLSL ES 1.00 program body, with ids unique. */
     @Test
     fun scenesAreWellFormed() {
         assertEquals(Scenes.ALL.size, Scenes.ALL.map { it.id }.toSet().size)
-        assertTrue(Scenes.ALL.size >= 18)
+        assertTrue(Scenes.ALL.size >= 25)
         for (s in Scenes.ALL) {
             assertTrue(s.id, s.glsl.contains("vec3 scene(vec2 uv, vec2 p)"))
             assertEquals(s.id, s.glsl.count { it == '{' }, s.glsl.count { it == '}' })

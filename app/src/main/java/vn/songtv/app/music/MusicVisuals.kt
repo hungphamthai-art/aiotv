@@ -41,6 +41,33 @@ object SceneHealth { val failed = androidx.compose.runtime.mutableStateListOf<St
 /** Audio sensitivity for the chosen intensity: Relaxed / Balanced / Dynamic. */
 fun sensitivity() = if (Prefs.chillMode) 0.5f else when (Prefs.fxIntensity) { 0 -> 0.55f; 2 -> 1.45f; else -> 1f }
 
+/**
+ * Performance level for the music screen: 0 Ultra, 1 High, 2 Balanced, 3 Performance, 4 OLED saver.
+ * In Auto (setting 5) it starts at High and steps down, one level at a time, when frames come
+ * in slower than ~45 per second for a few seconds — the decorative layers go first (particles,
+ * blur, scene resolution), never the essentials (record, lyrics timing, focus).
+ */
+object MusicPerf {
+    var autoLevel by androidx.compose.runtime.mutableIntStateOf(1)
+    val level: Int get() = if (Prefs.musicPerf == 5) autoLevel else Prefs.musicPerf.coerceIn(0, 4)
+    val glScene get() = level <= 2 && Prefs.perfMode < 2
+    val sceneScale get() = when (level) { 0 -> 0.5f; 1 -> 0.38f; else -> 0.28f }
+    val fps30 get() = Prefs.scene30fps || level >= 2
+    val particleFactor get() = when (level) { 0 -> 1.4f; 1 -> 1f; 2 -> 0.55f; else -> 0f }
+    val blur get() = level <= 2 && android.os.Build.VERSION.SDK_INT >= 31
+    val oled get() = level == 4
+    fun name(l: Int) = listOf("Ultra", "Cao", "Cân bằng", "Hiệu năng", "Tiết kiệm OLED", "Tự động").getOrElse(l) { "" }
+
+    private var slowSince = 0L; private var ema = 0f
+    /** Called once per frame with the frame time; Auto steps down after sustained slow frames. */
+    fun onFrame(dt: Float, now: Long) {
+        if (Prefs.musicPerf != 5 || dt <= 0f) return
+        ema += (dt - ema) * 0.05f
+        if (ema > 0.022f) { if (slowSince == 0L) slowSince = now; if (now - slowSince > 4_000_000_000L && autoLevel < 3) { autoLevel++; slowSince = 0L; ema = 0.016f } }
+        else slowSince = 0L
+    }
+}
+
 /** Effective look: Chill mode softens everything without overwriting the viewer's own settings. */
 object Fx {
     val vis get() = if (Prefs.chillMode) "glow" else Prefs.visStyle
@@ -60,7 +87,7 @@ fun AmbientBackdrop(
     sceneId: String, art: String?, accent: Color, second: Color, base: Color,
     clock: () -> Long, dim: Float, lite: Boolean,
 ) {
-    val gl = !lite && sceneId != Scenes.ARTWORK && sceneId !in SceneHealth.failed && "*" !in SceneHealth.failed &&
+    val gl = !lite && MusicPerf.glScene && sceneId != Scenes.ARTWORK && sceneId !in SceneHealth.failed && "*" !in SceneHealth.failed &&
         android.os.Build.FINGERPRINT != "robolectric"
     Box(Modifier.fillMaxSize()) {
         // Artwork: the whole background in "Ảnh bìa" mode, a faint tint over a GPU scene.
@@ -68,13 +95,14 @@ fun AmbientBackdrop(
         AsyncImage(art, null, contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
                 .graphicsLayer { scaleX = 1.15f; scaleY = 1.15f }
-                .alpha(if (gl) 0.10f else if (android.os.Build.VERSION.SDK_INT >= 31) 0.45f else 0.15f)
-                .then(if (android.os.Build.VERSION.SDK_INT >= 31) Modifier.blur(blurDp) else Modifier))
+                .alpha(if (gl) 0.10f else if (MusicPerf.blur) 0.45f else 0.15f)
+                .then(if (MusicPerf.blur) Modifier.blur(blurDp) else Modifier))
         if (gl) {
             val renderer = remember { AmbientRenderer { id -> android.os.Handler(android.os.Looper.getMainLooper()).post { if (id !in SceneHealth.failed) SceneHealth.failed += id } } }
             renderer.scene = sceneId
-            renderer.fps30 = Prefs.scene30fps || Prefs.perfMode >= 1
-            renderer.scale = if (Prefs.perfMode >= 1) 0.25f else 0.34f
+            renderer.fps30 = MusicPerf.fps30
+            renderer.scale = MusicPerf.sceneScale
+            renderer.fadeSec = Prefs.sceneFadeMs / 1000f
             Canvas(Modifier.size(1.dp)) { // feeds the renderer once per frame (draws nothing)
                 clock()
                 renderer.r1 = accent.red; renderer.g1 = accent.green; renderer.b1 = accent.blue
@@ -98,7 +126,7 @@ fun AmbientBackdrop(
 @UnstableApi
 @Composable
 private fun LightAndParticles(accent: Color, second: Color, base: Color, clock: () -> Long, gl: Boolean, dim: Float) {
-    val count = (Fx.particles * 0.5f).toInt().coerceIn(0, 60)
+    val count = (Fx.particles * 0.5f * MusicPerf.particleFactor).toInt().coerceIn(0, 80)
     val motes = remember(count) { val r = Random(7); List(count) { floatArrayOf(r.nextFloat(), r.nextFloat(), 0.6f + r.nextFloat() * 1.8f, 0.006f + r.nextFloat() * 0.02f, r.nextFloat() * 6.28f, r.nextFloat()) } }
     val light = Prefs.lightFx / 100f
     val parallax = Prefs.parallax

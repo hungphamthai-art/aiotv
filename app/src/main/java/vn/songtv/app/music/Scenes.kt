@@ -460,6 +460,149 @@ vec3 scene(vec2 uv, vec2 p) {
   return c * 0.85;
 }
 """),
+        Scene("tunnel", "Đường hầm neon", "Năng lượng", "Đường hầm ánh sáng lao về phía trước, tia laser theo nhịp",
+            0xFF0A0420 to 0xFF00E5FF, setOf(Mood.ENERGETIC), """
+vec3 scene(vec2 uv, vec2 p) {
+  float r = length(p); float a = atan(p.y, p.x);
+  float z = 0.35 / max(r, 0.02) + T * (0.6 + LVL * 0.8);
+  float rings = pow(abs(sin(z * 3.14159)), 18.0);
+  float spokes = pow(abs(sin(a * 6.0 + z * 0.2)), 40.0);
+  vec3 c1 = mix(A, vec3(0.0, 0.9, 1.0), 0.4); vec3 c2 = mix(B, vec3(1.0, 0.2, 0.8), 0.5);
+  vec3 c = vec3(0.01, 0.005, 0.03);
+  float fade = smoothstep(0.02, 0.5, r);
+  c += mix(c1, c2, 0.5 + 0.5 * sin(z * 0.5)) * rings * fade * (0.7 + BASS * 0.8);
+  c += c2 * spokes * fade * 0.35;
+  c += vec3(1.0) * exp(-r * 14.0) * 0.5;
+  for (int i = 0; i < 4; i++) {
+    float fi = float(i); float la = T * (0.3 + fi * 0.13) + fi * 1.7;
+    vec2 dir = vec2(cos(la), sin(la));
+    float d = abs(p.x * dir.y - p.y * dir.x);
+    c += mix(c1, c2, fi / 3.0) * fall(0.0, 0.006, d) * (0.4 + BASS) * 0.5;
+  }
+  return c;
+}
+"""),
+        Scene("stage", "Sân khấu hòa nhạc", "Năng lượng", "Đèn sân khấu quét qua làn khói, đám đông phía dưới",
+            0xFF120818 to 0xFFFF4FA0, setOf(Mood.ENERGETIC, Mood.HAPPY), """
+vec3 scene(vec2 uv, vec2 p) {
+  vec3 c = mix(vec3(0.02, 0.01, 0.04), vec3(0.06, 0.02, 0.08), uv.y);
+  float haze = fbm(vec2(p.x * 2.0 + T * 0.05, p.y * 2.0 - T * 0.03));
+  for (int i = 0; i < 6; i++) {
+    float fi = float(i);
+    vec2 src = vec2(-0.75 + fi * 0.3, 0.55);
+    float ang = sin(T * (0.35 + fi * 0.07) + fi * 2.0) * 0.6;
+    vec2 dir = vec2(sin(ang), -cos(ang));
+    vec2 d = p - src;
+    float along = dot(d, dir);
+    float across = abs(d.x * dir.y - d.y * dir.x);
+    float beam = fall(0.0, 0.02 + along * 0.12, across) * step(0.0, along);
+    vec3 col = mod(fi, 2.0) < 1.0 ? mix(A, vec3(1.0, 0.3, 0.7), 0.4) : mix(B, vec3(0.3, 0.6, 1.0), 0.4);
+    c += col * beam * (0.25 + 0.5 * haze) * (0.7 + BASS * 0.9);
+    c += col * fall(0.0, 0.03, length(p - src)) * 1.5;
+  }
+  float crowd = -0.36 + 0.035 * n1(p.x * 18.0) + 0.02 * sin(p.x * 40.0 + T * 2.0) * BASS;
+  c = mix(c, vec3(0.008, 0.005, 0.012), fall(crowd - 0.005, crowd + 0.005, p.y));
+  return c;
+}
+"""),
+        Scene("hall", "Nhà hát giao hưởng", "Điện ảnh", "Mái vòm ấm, ánh đèn vàng và những hạt bụi vàng lơ lửng",
+            0xFF1A1006 to 0xFFE8C070, setOf(Mood.PEACEFUL, Mood.DREAMY, Mood.NOSTALGIC), """
+vec3 scene(vec2 uv, vec2 p) {
+  vec3 c = mix(vec3(0.07, 0.04, 0.02), vec3(0.02, 0.012, 0.008), uv.y);
+  float x = p.x * 4.0; float cell = fract(x) - 0.5;
+  float arch = 0.18 + sqrt(max(0.0, 0.25 - cell * cell)) * 0.35;
+  float col = fall(0.06, 0.08, abs(cell)) * 0.0 + step(0.42, abs(cell));
+  float inArch = step(p.y, arch) * step(-0.3, p.y);
+  c = mix(c, vec3(0.14, 0.08, 0.035), inArch * (1.0 - col) * 0.6);
+  c = mix(c, vec3(0.03, 0.018, 0.01), col * step(-0.3, p.y) * step(p.y, 0.5));
+  c += vec3(1.0, 0.75, 0.4) * 0.35 * exp(-length(p - vec2(0.0, -0.1)) * 2.4);
+  float stagey = -0.3;
+  c = mix(c, vec3(0.1, 0.055, 0.025) + vec3(1.0, 0.7, 0.35) * 0.12 * exp(-abs(p.x) * 2.0), fall(stagey - 0.005, stagey + 0.005, p.y));
+  for (int i = 0; i < 26; i++) {
+    float fi = float(i); float h = h11(fi * 4.13 + 1.0);
+    vec2 m = vec2((h - 0.5) * 1.8 + sin(T * 0.07 + fi) * 0.05, fract(h * 7.0 + T * (0.006 + h * 0.008)) * 1.0 - 0.5);
+    c += vec3(1.0, 0.82, 0.45) * (fall(0.0, 0.005, length(p - m)) + exp(-length(p - m) * 60.0) * 0.4) * (0.6 + 0.4 * sin(T + fi));
+  }
+  return c;
+}
+"""),
+        Scene("highway", "Xa lộ hoàng hôn", "Hoài cổ", "Con đường lưới neon chạy về mặt trời retro",
+            0xFF2A0A40 to 0xFFFF8A3A, setOf(Mood.NOSTALGIC, Mood.HAPPY, Mood.ENERGETIC), """
+vec3 scene(vec2 uv, vec2 p) {
+  float hz = -0.05;
+  if (p.y > hz) {
+    vec3 sky = mix(vec3(0.95, 0.35, 0.45), vec3(0.12, 0.04, 0.22), smoothstep(hz, 0.5, p.y));
+    vec2 sc = vec2(0.0, 0.12); float sd = length(p - sc);
+    float stripes = step(sc.y - 0.02, p.y) + step(0.35 + (sc.y - p.y) * 2.5, fract(p.y * 34.0));
+    vec3 sun = mix(vec3(1.0, 0.85, 0.3), vec3(1.0, 0.3, 0.5), smoothstep(-0.1, 0.3, p.y - sc.y + 0.2));
+    sky = mix(sky, sun, fall(0.2, 0.205, sd) * clamp(stripes, 0.0, 1.0));
+    sky += vec3(1.0, 0.4, 0.5) * 0.2 * exp(-sd * 3.0);
+    sky += stars(p, 60.0, 0.94) * 0.4 * smoothstep(0.2, 0.5, p.y);
+    float m = hz + (ridge(p.x * 2.5 + 4.0) - 0.3) * 0.22;
+    return mix(sky, vec3(0.12, 0.03, 0.2), fall(m - 0.003, m + 0.003, p.y));
+  }
+  float depth = hz - p.y;
+  float z = 0.25 / (depth + 0.01);
+  float gx = abs(fract(p.x * z * 1.2) - 0.5);
+  float gz = abs(fract(z * 2.5 + T * 1.2) - 0.5);
+  float grid = fall(0.0, 0.04 * z * 0.3 + 0.02, min(gx, gz) / max(z * 0.15, 0.3));
+  vec3 c = vec3(0.06, 0.01, 0.1);
+  c += mix(vec3(1.0, 0.2, 0.8), A, 0.3) * grid * smoothstep(0.0, 0.25, depth) * (0.8 + BASS * 0.6);
+  c += vec3(1.0, 0.35, 0.5) * 0.25 * exp(-depth * 8.0);
+  return c;
+}
+"""),
+        Scene("smoke", "Lounge khói jazz", "Điện ảnh", "Khói thuốc trôi chậm, biển hiệu neon phản chiếu trên quầy",
+            0xFF120A10 to 0xFFFF6A80, setOf(Mood.CHILL, Mood.ROMANTIC, Mood.NOSTALGIC, Mood.DARK), """
+vec3 scene(vec2 uv, vec2 p) {
+  vec3 c = mix(vec3(0.05, 0.025, 0.03), vec3(0.015, 0.01, 0.015), uv.y);
+  vec2 sign = vec2(0.35, 0.22);
+  vec2 sd = abs(p - sign) - vec2(0.16, 0.035);
+  float box = length(max(sd, 0.0)) + min(max(sd.x, sd.y), 0.0) - 0.02;
+  float tube = fall(0.003, 0.01, abs(box)) + fall(0.003, 0.009, length(p - sign - vec2(-0.08, 0.0)) - 0.02) + fall(0.003, 0.009, abs(p.y - sign.y) + max(abs(p.x - sign.x - 0.05) - 0.07, 0.0));
+  vec3 neon = mix(A, vec3(1.0, 0.35, 0.5), 0.5);
+  c += neon * tube * 1.4 + neon * 0.35 * exp(-length(p - sign) * 3.5);
+  vec2 lamp = vec2(-0.45, 0.3);
+  c += vec3(1.0, 0.7, 0.35) * 0.55 * exp(-length(p - lamp) * 3.0);
+  float bar = -0.22;
+  float refl = fall(bar - 0.004, bar + 0.004, p.y);
+  vec2 rp = vec2(p.x, 2.0 * bar - p.y);
+  vec3 r = neon * 0.18 * exp(-length(rp - sign) * 5.0) + vec3(1.0, 0.7, 0.35) * 0.1 * exp(-length(rp - lamp) * 4.0);
+  c = mix(c, vec3(0.04, 0.02, 0.015) + r * (0.6 + 0.4 * n2(vec2(p.x * 30.0, p.y * 4.0))), refl);
+  vec2 q = p * 1.6 + vec2(T * 0.02, -T * 0.035);
+  float s = fbm(q + vec2(fbm(q + T * 0.01), 0.0));
+  c += mix(vec3(0.55, 0.5, 0.55), neon * 0.6, 0.25) * smoothstep(0.38, 0.85, s) * 0.8 * smoothstep(-0.25, 0.35, p.y) * (0.5 + 0.5 * exp(-length(p - lamp) * 1.5) + 0.4 * exp(-length(p - sign) * 2.0));
+  return c;
+}
+"""),
+        Scene("underwater", "Dưới lòng đại dương", "Thiên nhiên", "Tia nắng xuyên mặt nước, gợn sáng và bọt khí",
+            0xFF03202E to 0xFF5AE0FF, setOf(Mood.PEACEFUL, Mood.DREAMY, Mood.CHILL), """
+vec3 scene(vec2 uv, vec2 p) {
+  vec3 c = mix(vec3(0.0, 0.05, 0.09), vec3(0.02, 0.25, 0.38), uv.y);
+  vec2 q = p * 6.0;
+  float cau = 0.0;
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    q += vec2(sin(q.y * 0.9 + T * 0.6 + fi), cos(q.x * 0.8 - T * 0.5 + fi)) * 0.35;
+    cau += pow(abs(sin(q.x) * sin(q.y)), 2.0);
+  }
+  c += vec3(0.4, 0.85, 1.0) * cau * 0.06 * smoothstep(-0.3, 0.5, p.y);
+  for (int i = 0; i < 5; i++) {
+    float fi = float(i); float x0 = -0.7 + fi * 0.35 + 0.05 * sin(T * 0.2 + fi);
+    float ray = fall(0.0, 0.05 + (0.5 - p.y) * 0.08, abs(p.x - x0 - (0.5 - p.y) * 0.2));
+    c += vec3(0.5, 0.9, 1.0) * ray * 0.08 * (0.6 + 0.4 * sin(T * 0.4 + fi * 2.0));
+  }
+  for (int i = 0; i < 18; i++) {
+    float fi = float(i); float h = h11(fi * 6.7 + 3.0);
+    vec2 b = vec2((h - 0.5) * 1.8 + sin(T * 0.8 + fi) * 0.02, fract(h * 5.0 + T * (0.03 + h * 0.04)) * 1.1 - 0.55);
+    float d = length(p - b); float r = 0.006 + h * 0.008;
+    c += vec3(0.7, 0.95, 1.0) * (fall(r * 0.6, r, d) - fall(0.0, r * 0.6, d) * 0.6) * 0.6;
+  }
+  float floorY = -0.4 + 0.04 * n1(p.x * 4.0);
+  c = mix(c, vec3(0.01, 0.04, 0.05), fall(floorY - 0.01, floorY + 0.01, p.y));
+  return c * (0.8 + LVL * 0.3);
+}
+"""),
         Scene("oled", "Đen tuyền OLED", "Tối giản", "Nền đen tuyệt đối, chỉ còn nội dung bài hát",
             0xFF000000 to 0xFF101010, setOf(Mood.DARK), """
 vec3 scene(vec2 uv, vec2 p) { return vec3(0.0); }

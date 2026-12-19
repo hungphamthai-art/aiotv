@@ -18,7 +18,10 @@ enum class Mood(val vi: String) {
     MELANCHOLIC("Sâu lắng"), PEACEFUL("Bình yên"), DARK("Tối"), HAPPY("Vui tươi"), NOSTALGIC("Hoài niệm"),
 }
 
-enum class Genre(val vi: String) { LOFI("Lo-fi"), BALLAD("Ballad"), JAZZ("Jazz"), EDM("EDM"), ACOUSTIC("Acoustic"), HIPHOP("Hip-hop"), CLASSICAL("Cổ điển"), POP("Pop") }
+enum class Genre(val vi: String) {
+    LOFI("Lo-fi"), BALLAD("Ballad"), JAZZ("Jazz"), RNB("R&B / Soul"), EDM("EDM"), ACOUSTIC("Acoustic"), HIPHOP("Hip-hop"),
+    CLASSICAL("Cổ điển"), ROCK("Rock"), CITYPOP("City pop / Retro"), AMBIENT("Ambient / Nhạc phim"), POP("Pop"),
+}
 
 /**
  * What the artwork shows, from Google's on-device image labeller (bundled model: no network,
@@ -72,7 +75,22 @@ object MusicMood {
         Genre.HIPHOP to listOf("rap", "hip hop", "hiphop", "hip-hop", "trap", "drill", "freestyle", "diss"),
         Genre.ACOUSTIC to listOf("acoustic", "unplugged", "guitar", "mộc", "cover acoustic"),
         Genre.CLASSICAL to listOf("piano", "classical", "symphony", "sonata", "concerto", "orchestra", "mozart", "beethoven", "chopin", "bach", "nocturne"),
-        Genre.BALLAD to listOf("ballad", "ost", "nhạc phim", "bolero", "trữ tình"),
+        Genre.BALLAD to listOf("ballad", "bolero", "trữ tình", "love song"),
+        Genre.RNB to listOf("r&b", "rnb", "soul", "neo soul", "neo-soul", "motown"),
+        Genre.ROCK to listOf("rock", "metal", "punk", "grunge", "hardcore", "metalcore"),
+        Genre.CITYPOP to listOf("city pop", "citypop", "synthwave", "retrowave", "vaporwave", "outrun", "シティポップ", "anime"),
+        Genre.AMBIENT to listOf("ambient", "soundtrack", "ost", "nhạc phim", "cinematic", "epic music", "fantasy", "meditation", "thiền"),
+        Genre.POP to listOf("kpop", "k-pop", "j-pop", "jpop", "vpop", "v-pop", "dance", "pop", "idol"),
+    )
+    /** Scenes that suit each genre, best first. */
+    private val genreScenes = mapOf(
+        Genre.POP to listOf("stage", "neon", "fluid", "tunnel"),
+        Genre.BALLAD to listOf("rain", "cozy", "sunset", "fireplace", "clouds", "blossom"),
+        Genre.JAZZ to listOf("smoke", "lounge", "neon"), Genre.RNB to listOf("smoke", "lounge", "neon", "cozy"),
+        Genre.HIPHOP to listOf("neon", "tunnel", "smoke"), Genre.EDM to listOf("tunnel", "stage", "fluid", "nebula"),
+        Genre.LOFI to listOf("cozy", "rain", "snow", "fireplace", "japan"), Genre.ACOUSTIC to listOf("sunset", "mist", "fireflies", "fireplace", "blossom"),
+        Genre.CLASSICAL to listOf("hall", "cinema", "galaxy", "mist"), Genre.ROCK to listOf("stage", "smoke", "neon"),
+        Genre.CITYPOP to listOf("highway", "japan", "neon"), Genre.AMBIENT to listOf("nebula", "aurora", "mist", "galaxy", "underwater"),
     )
     private val moodWords = mapOf(
         Mood.SAD to listOf("sad", "buồn", "khóc", "cry", "tears", "nước mắt", "chia tay", "goodbye", "lonely", "cô đơn", "tổn thương", "hurt", "broken", "đau"),
@@ -104,7 +122,11 @@ object MusicMood {
     )
     private val chillScenes = listOf("rain", "lounge", "cozy", "fireplace", "mist", "snow")
 
-    private fun has(text: String, words: List<String>) = words.count { text.contains(it) }
+    private val wordRe = HashMap<String, Regex>()
+    /** Whole-word matches only ("ost" must not match "lost", "rock" not "rockstar"). */
+    private fun has(text: String, words: List<String>) = words.count { w ->
+        synchronized(wordRe) { wordRe.getOrPut(w) { Regex("(?<![\\p{L}\\p{N}])" + Regex.escape(w.trim()) + "(?![\\p{L}\\p{N}])") } }.containsMatchIn(text)
+    }
 
     fun genreOf(item: Item): Genre? {
         val t = " " + (item.title + " " + item.author + " " + item.genres.orEmpty()).lowercase() + " "
@@ -115,6 +137,7 @@ object MusicMood {
         val t = (item.title + " " + item.author + " " + item.genres.orEmpty() + " " + item.description.orEmpty().take(200)).lowercase()
         val why = ArrayList<String>()
         val score = HashMap<Mood, Float>()
+        val sceneVotes = HashMap<String, Float>()
         fun add(m: Mood, v: Float) { score[m] = (score[m] ?: 0f) + v }
         moodWords.forEach { (m, w) -> val n = has(t, w); if (n > 0) { add(m, 1.4f * n); why += "lời/tên: ${m.vi}" } }
         val genre = genreOf(item)
@@ -123,6 +146,11 @@ object MusicMood {
             Genre.EDM -> add(Mood.ENERGETIC, 2f); Genre.HIPHOP -> { add(Mood.ENERGETIC, 1f); add(Mood.DARK, 0.8f) }
             Genre.ACOUSTIC -> add(Mood.PEACEFUL, 1.5f); Genre.CLASSICAL -> { add(Mood.PEACEFUL, 1.2f); add(Mood.DREAMY, 0.8f) }
             Genre.BALLAD -> { add(Mood.MELANCHOLIC, 1f); add(Mood.ROMANTIC, 0.8f) }
+            Genre.RNB -> { add(Mood.ROMANTIC, 1.2f); add(Mood.CHILL, 0.8f) }
+            Genre.ROCK -> { add(Mood.ENERGETIC, 1.5f); add(Mood.DARK, 0.6f) }
+            Genre.CITYPOP -> { add(Mood.NOSTALGIC, 1.5f); add(Mood.HAPPY, 0.6f) }
+            Genre.AMBIENT -> { add(Mood.DREAMY, 1.4f); add(Mood.PEACEFUL, 0.8f) }
+            Genre.POP -> { add(Mood.HAPPY, 1.2f); add(Mood.ENERGETIC, 0.8f) }
             else -> {}
         }
         if (genre != null) why += "thể loại: ${genre.vi}"
@@ -147,9 +175,22 @@ object MusicMood {
             hue in 70f..170f -> add(Mood.PEACEFUL, 0.6f)
         }
         why += "màu bìa"
-        val sceneVotes = HashMap<String, Float>()
         labels.forEach { (l, c) -> labelScenes.entries.filter { l.contains(it.key) }.forEach { e -> e.value.forEachIndexed { i, s -> sceneVotes[s] = (sceneVotes[s] ?: 0f) + c * (if (i == 0) 2f else 1.2f) } } }
         if (labels.isNotEmpty()) why += "ảnh bìa có: " + labels.take(4).joinToString(", ") { it.first }
+
+        genre?.let { g -> genreScenes[g]?.forEachIndexed { i, id -> sceneVotes[id] = (sceneVotes[id] ?: 0f) + 2.6f - i * 0.3f } }
+        // The artwork's own colour: blue → water, red → warm fire/stage, purple → cosmos,
+        // gold → sunset/hall, near-grey → monochrome cinema.
+        val colourScenes = when {
+            sat < 0.15f -> listOf("cinema", "mist")
+            hue in 180f..250f -> listOf("ocean", "underwater", "rain")
+            hue in 250f..320f -> listOf("nebula", "galaxy", "tunnel")
+            hue < 20f || hue > 340f -> listOf("fireplace", "stage", "smoke")
+            hue in 20f..65f -> listOf("sunset", "hall", "lounge")
+            hue in 65f..170f -> listOf("mist", "fireflies", "aurora")
+            else -> emptyList()
+        }
+        colourScenes.forEachIndexed { i, id -> sceneVotes[id] = (sceneVotes[id] ?: 0f) + 1.0f - i * 0.2f }
 
         val auto = score.maxByOrNull { it.value }?.key ?: Mood.CHILL
         val fixed = override(item)

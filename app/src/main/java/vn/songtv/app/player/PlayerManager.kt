@@ -62,6 +62,8 @@ object PlayerManager {
     val error = MutableStateFlow<String?>(null)
     val isPlaying = MutableStateFlow(false)
     val qualityLabel = MutableStateFlow("")
+    /** The audio stream's bitrate in kbps as the source declares it (0 = not declared). */
+    @Volatile var sourceAudioKbps = 0
     val repeat = MutableStateFlow(0) // 0 off, 1 all, 2 one
     val segments = MutableStateFlow<List<YouTubeApi.Segment>>(emptyList())
     val activeSegment = MutableStateFlow<YouTubeApi.Segment?>(null)
@@ -418,7 +420,17 @@ object PlayerManager {
     fun setAudioOnly(on: Boolean) {
         if (audioOnly.value == on) return
         audioOnly.value = on
-        if (current.value != null) load(resumeAt = exo.currentPosition)
+        val c = current.value ?: return
+        if (!isYouTube(c.url)) {
+            // One stream carries picture and sound: just turn the picture track off/on — no reload,
+            // no gap in the music.
+            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, on).build()
+            return
+        }
+        // YouTube serves sound-only and video as different streams: keep playing while the other
+        // one is fetched, then switch at the position reached by then (not where it was before).
+        load(resumeAt = exo.currentPosition.coerceAtLeast(1), followLive = true)
     }
 
     fun reloadQuality() {
@@ -499,7 +511,7 @@ object PlayerManager {
 
     // ---------------- loading ----------------
 
-    private fun load(resumeAt: Long = 0, fresh: Boolean = false) {
+    private fun load(resumeAt: Long = 0, fresh: Boolean = false, followLive: Boolean = false) {
         val item = queue.value.getOrNull(index.value) ?: return
         if (current.value != null && current.value?.key != item.key) { saveProgress(); flushWatch() }
         val resumeFrom = if (resumeAt == 0L) Library.progress.value[item.key]?.takeIf { it.resumable }?.pos ?: 0L else resumeAt
@@ -512,6 +524,9 @@ object PlayerManager {
         segments.value = emptyList(); activeSegment.value = null; skippedOnce.clear()
         if (resumeAt == 0L) exo.stop()
         Subs.reset(); audioApplied = false
+        // The picture track follows the mode (it may have been turned off for sound-only listening).
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, audioOnly.value && !isYouTube(item.url)).build()
         loadJob = scope.launch {
             try {
                 val chosen = direct[item.key]
@@ -545,6 +560,7 @@ object PlayerManager {
                     ).build()
                 val choice = Resolver.build(si, audioOnly.value, minOf(Prefs.maxHeight, heightCap), md)
                 Subs.setExternal(Resolver.youtubeSubtitles(si))
+                sourceAudioKbps = choice.audio?.averageBitrate?.takeIf { it > 0 } ?: 0
                 qualityLabel.value = choice.video?.let { v ->
                     "${v.height}p${if (v.fps > 30) v.fps.toString() else ""} • ${(v.codec ?: "").substringBefore('.').uppercase()}"
                 } ?: if (audioOnly.value) "Chỉ âm thanh" else ""
@@ -553,7 +569,9 @@ object PlayerManager {
                     exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
                         .setPreferredAudioLanguage(lang).build()
                 }
-                exo.setMediaSource(choice.source, resumeFrom)
+                // Switching sound-only ⇄ video: continue from where the music has got to meanwhile.
+                val at = if (followLive && exo.currentMediaItem?.mediaId == full.url) exo.currentPosition else resumeFrom
+                exo.setMediaSource(choice.source, at)
                 exo.playbackParameters = PlaybackParameters(Prefs.speed)
                 exo.prepare()
                 exo.playWhenReady = true

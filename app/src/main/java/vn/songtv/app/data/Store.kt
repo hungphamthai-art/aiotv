@@ -148,11 +148,22 @@ object Prefs {
     /** Animation speed % (50..150). */
     var lyricsAnim: Int get() = int("lyricsAnim", 100); set(v) = setInt("lyricsAnim", v)
     /** Fill word by word: real word times when the lyrics have them, otherwise spread over the line's time. */
-    var wordFill: Boolean get() = bool("wordFill", true); set(v) = setBool("wordFill", v)
+    /** Spread a line's time over its words when the lyrics only time whole lines (an estimate, off by default). */
+    var wordFill: Boolean get() = bool("wordFillEst", false); set(v) = setBool("wordFillEst", v)
     /** Vietnamese translation under English lines (on-device). */
     var lyricsBilingual: Boolean get() = bool("lyricsBilingual", false); set(v) = setBool("lyricsBilingual", v)
     /** Lyrics timing offset, ms (+ = earlier). */
     var lyricsOffset: Int get() = int("lyricsOffset", 0); set(v) = setInt("lyricsOffset", v)
+    /** Per-song lyrics offset (ms, ±5000), for lyrics whose source version is shifted against the audio. */
+    var songOffsets: Map<String, Int>
+        get() = str("songOffsets", "").split(";").mapNotNull { e -> e.split("=", limit = 2).takeIf { it.size == 2 }?.let { it[0] to (it[1].toIntOrNull() ?: 0) } }.toMap()
+        set(v) = setStr("songOffsets", v.entries.filter { it.value != 0 }.toList().takeLast(400).joinToString(";") { it.key.replace(";", "").replace("=", "") + "=" + it.value })
+    /** Scene crossfade, ms (500..1200). */
+    var sceneFadeMs: Int get() = int("sceneFadeMs", 900); set(v) = setInt("sceneFadeMs", v)
+    /** Music performance: 0 Ultra, 1 High, 2 Balanced, 3 Performance, 4 OLED saver, 5 Auto. */
+    var musicPerf: Int get() = int("musicPerf", 5); set(v) = setInt("musicPerf", v)
+    /** "codec" line under the record. */
+    var showTech: Boolean get() = bool("showTech", true); set(v) = setBool("showTech", v)
     var particles: Int get() = int("particles", 60); set(v) = setInt("particles", v)
     var lightFx: Int get() = int("lightFx", 70); set(v) = setInt("lightFx", v)
     var artBlur: Int get() = int("artBlur", 60); set(v) = setInt("artBlur", v)

@@ -40,6 +40,8 @@ class AmbientRenderer(private val onFail: (String) -> Unit) : TextureView.Surfac
     @Volatile var fps30 = false
     /** Fraction of the view's size the scene is rendered at. */
     @Volatile var scale = 0.34f
+    /** Scene crossfade length (s). */
+    @Volatile var fadeSec = 0.9f
 
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
@@ -177,7 +179,7 @@ class AmbientRenderer(private val onFail: (String) -> Unit) : TextureView.Surfac
 
         val want = scene
         if (want != shown) { prev = shown; shown = want; mix = if (prev == null) 1f else 0f }
-        if (mix < 1f) mix = (mix + dt / 1.6f).coerceAtMost(1f)
+        if (mix < 1f) mix = (mix + dt / fadeSec.coerceIn(0.3f, 2f)).coerceAtMost(1f)
 
         GLES20.glViewport(0, 0, w, h)
         GLES20.glClearColor(0f, 0f, 0f, 1f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)

@@ -65,7 +65,18 @@ data class WordTime(val c0: Int, val c1: Int, val t0: Long, val t1: Long)
 
 object LyricsTiming {
     /** Where playback is in lyrics time (the user's offset applied). */
-    fun now(): Long = (nowForTest ?: PlayerManager.exo.currentPosition) + Prefs.lyricsOffset
+    /**
+     * Lyrics time = the player's own playback position (it already stops on pause, jumps on seek,
+     * waits while buffering and follows the speed) + the offsets. Nothing here counts time itself.
+     */
+    fun now(): Long = (nowForTest ?: PlayerManager.exo.currentPosition) + Prefs.lyricsOffset + songOffset
+    /** Offset of the song playing (set per song from the sync tool). */
+    @Volatile var songOffset = 0
+    fun loadOffset(key: String) { songOffset = Prefs.songOffsets[key] ?: 0 }
+    fun setOffset(key: String, ms: Int) {
+        val v = ms.coerceIn(-5000, 5000); songOffset = v
+        Prefs.songOffsets = Prefs.songOffsets.toMutableMap().also { it[key] = v }
+    }
     /** Screenshot tests: a fixed playback position. */
     var nowForTest: Long? = null
 
@@ -176,7 +187,18 @@ fun KaraokeLine(
             clock()
             val now = LyricsTiming.now()
             val (words, estimated) = timing
-            if (estimated && !Prefs.wordFill) { drawText(layout, color = hi, shadow = Shadow(glow, blurRadius = 18f)); return@Canvas }
+            if (estimated && !Prefs.wordFill) {
+                // Only whole lines are timed: the line lights up as a whole when it starts
+                // (a short soft sweep), no pretend word timing.
+                val k = ((now - line.timeMs) / 320f).coerceIn(0f, 1f)
+                drawText(layout, color = base)
+                if (k >= 1f) drawText(layout, color = hi, shadow = Shadow(glow.copy(alpha = 0.6f), blurRadius = 16f))
+                else {
+                    val x = layout.size.width * k
+                    drawText(layout, brush = Brush.horizontalGradient(listOf(hi, hi, hi.copy(alpha = 0f)), startX = 0f, endX = x + 80f * density.density))
+                }
+                return@Canvas
+            }
             drawText(layout, color = base)
             val sung = Path()
             var edge: Rect? = null; var edgeFrac = 0f
@@ -307,7 +329,7 @@ private fun Window(
     lines: List<LyricLine>, idx: Int, mode: String, st: TextStyle, hi: Color, baseCol: Color, glow: Color,
     center: Boolean, clock: () -> Long, outgoing: Boolean, p: () -> Float, fx: String,
 ) {
-    val blurOk = android.os.Build.VERSION.SDK_INT >= 31
+    val blurOk = MusicPerf.blur
     val m = Modifier.graphicsLayer {
         val t = p()
         val k = if (outgoing) t else 1f - t
@@ -405,7 +427,7 @@ private fun FullLyrics(lines: List<LyricLine>, cur: Int, hi: Color, baseCol: Col
     val st = lyricStyle(mood, 26f, genre)
     val state = rememberLazyListState()
     LaunchedEffect(cur) { if (cur >= 0 && Prefs.lyricsAutoScroll) state.animateScrollToItem((cur - 2).coerceAtLeast(0)) }
-    val blurOk = android.os.Build.VERSION.SDK_INT >= 31
+    val blurOk = MusicPerf.blur
     LazyColumn(state = state, contentPadding = PaddingValues(top = 90.dp, bottom = 260.dp)) {
         itemsIndexed(lines) { i, l ->
             val d = abs(i - cur)

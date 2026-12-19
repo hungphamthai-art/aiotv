@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -123,7 +124,6 @@ import vn.songtv.app.music.VinylRecord
 import vn.songtv.app.music.Visualizer
 import vn.songtv.app.music.layoutName
 import vn.songtv.app.music.modeName
-import vn.songtv.app.music.sourceName
 import vn.songtv.app.music.vinylDegPerSec
 import vn.songtv.app.player.AudioSpectrum
 import vn.songtv.app.player.MusicTheme
@@ -185,6 +185,7 @@ fun NowPlayingScreen() {
             speed += (goal - speed) * (dt * 1.4f).coerceAtMost(1f)
             angle = (angle + speed * dt) % 360f
             AudioSpectrum.frame(t, PlayerManager.exo.isPlaying)
+            vn.songtv.app.music.MusicPerf.onFrame(dt, t)
             clock = t
         }
     }
@@ -194,6 +195,7 @@ fun NowPlayingScreen() {
     var dur by remember { mutableLongStateOf(0L) }
     LaunchedEffect(cur.key) {
         AudioSpectrum.resetTempo()
+        vn.songtv.app.music.LyricsTiming.loadOffset(cur.key)
         while (true) {
             pos = PlayerManager.exo.currentPosition
             dur = PlayerManager.exo.duration.takeIf { it > 0 } ?: (cur.duration * 1000)
@@ -225,7 +227,7 @@ fun NowPlayingScreen() {
         }
         dim = 1f
     }
-    val sceneId = previewScene ?: if (dim < 0.7f) "galaxy" else reading.sceneId
+    val sceneId = previewScene ?: if (dim < 0.7f) "galaxy" else if (vn.songtv.app.music.MusicPerf.oled) "oled" else reading.sceneId
 
     // ---- screen state ----
     val layout = Prefs.npLayout
@@ -246,7 +248,10 @@ fun NowPlayingScreen() {
         }
     }
     LaunchedEffect(controls) { if (controls) { delay(60); runCatching { playFocus.requestFocus() } } }
+    // Back, step by step: close a panel → hide the controls → (nothing open) leave the screen.
+    // The music keeps playing in every case.
     androidx.activity.compose.BackHandler(panel != null) { panel = null; previewScene = null; controls = true }
+    androidx.activity.compose.BackHandler(panel == null && controls) { controls = false; runCatching { stage.requestFocus() } }
     var okDown by remember { mutableStateOf(false) }
     var longFired by remember { mutableStateOf(false) }
 
@@ -326,6 +331,19 @@ fun NowPlayingScreen() {
                             Modifier.fillMaxWidth().height(110.dp), scale = 1.1f)
                     }
                 }
+                "artwork" -> Box(Modifier.fillMaxSize()) {
+                    // Full-screen artwork: cropped to fill (never stretched), darkened at the bottom for the text.
+                    androidx.compose.animation.Crossfade(art, animationSpec = tween(900), label = "fs") { a ->
+                        AsyncImage(a, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
+                            .graphicsLayer { val t = clock / 1e9f; val k = if (Prefs.parallax) 1.04f + 0.02f * kotlin.math.sin(t * 0.05f) else 1f; scaleX = k; scaleY = k })
+                    }
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color(0xE6000000))))
+                    Column(Modifier.align(Alignment.BottomStart).padding(start = 56.dp, bottom = bottomPad + 8.dp)) {
+                        if (Prefs.lyricsMode != "none") LyricsStage(lyrics, lyricsLoading, "minimal", accent, reading.mood, reading.genre, false, clockFn,
+                            Modifier.width(820.dp).height(70.dp), scale = 1.05f)
+                        TitleBlock(cur, reading, accent, false, 640.dp)
+                    }
+                }
                 "ambient" -> Box(Modifier.fillMaxSize().padding(bottom = bottomPad)) {
                     if (Prefs.ambientClock) AmbientClock(Modifier.align(Alignment.TopEnd).padding(end = 52.dp, top = 34.dp), big = false)
                     Row(Modifier.align(Alignment.BottomStart).padding(start = 52.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -363,6 +381,7 @@ fun NowPlayingScreen() {
                 "scenes" -> SceneLibrary(if (Prefs.sceneMode == "auto" || Prefs.sceneMode == "random") Prefs.sceneMode else Prefs.sceneMode, { previewScene = it }, { panel = null; previewScene = null; controls = true })
                 "story" -> AlbumStory(cur, reading, labels)
                 "queue" -> QueuePanel(accent)
+                "sync" -> vn.songtv.app.music.LyricsSync(cur, lyrics, accent, reading.mood, reading.genre, clockFn)
                 else -> {}
             }
         }
@@ -393,10 +412,17 @@ private fun TitleBlock(cur: Item, reading: MusicMood.Reading, accent: Color, cen
             Text(cur.author, style = TextStyle(fontSize = if (small) 14.sp else 17.sp, fontWeight = FontWeight.Normal), color = Color.White.copy(alpha = 0.72f),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!small) {
-                val bpm = AudioSpectrum.bpm
-                val meta = listOfNotNull(sourceName(cur), cur.year, reading.mood.vi + if (Prefs.chillMode) " · Chill" else "", if (bpm > 0) "${bpm.toInt()} BPM" else null).joinToString("  ·  ")
-                Text(meta.uppercase(), style = TextStyle(fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Medium), color = accent.copy(alpha = 0.85f),
-                    modifier = Modifier.padding(top = 3.dp))
+                // Real audio facts only (codec, bitrate, rate), then genre and length. No platform name.
+                var tech by remember { mutableStateOf("AUDIO") }
+                LaunchedEffect(cur.key) { repeat(20) { tech = vn.songtv.app.music.audioTechLine(); delay(1500) } }
+                val meta = listOfNotNull(
+                    if (Prefs.showTech) tech else null,
+                    (cur.genres?.split(",")?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: reading.genre?.vi),
+                    cur.year,
+                    if (cur.duration > 0) formatDuration(cur.duration) else null,
+                ).joinToString("  ·  ")
+                Text(meta.uppercase(), style = TextStyle(fontSize = 11.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Medium), color = Color.White.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(top = 4.dp), maxLines = 1)
             }
         }
     }
@@ -479,10 +505,10 @@ private fun Controls(
             Spacer(Modifier.weight(1f))
             MusicButton(Icons.Rounded.Lyrics, "Lời: ${modeName(Prefs.lyricsMode)}", accent, {
                 val l = listOf("karaoke", "cinematic", "floating", "full", "minimal", "none")
-                Prefs.lyricsMode = l[(l.indexOf(Prefs.lyricsMode) + 1) % l.size]; Nav.toast.value = "Lời: ${modeName(Prefs.lyricsMode)}"
-            })
+                Prefs.lyricsMode = l[(l.indexOf(Prefs.lyricsMode) + 1) % l.size]; Nav.toast.value = "Lời: ${modeName(Prefs.lyricsMode)} · giữ OK để chỉnh đồng bộ"
+            }, onLongClick = { onPanel("sync") })
             MusicButton(Icons.Rounded.Dashboard, "Bố cục", accent, {
-                val l = listOf("center", "split", "floating", "gallery", "ambient")
+                val l = listOf("center", "split", "floating", "gallery", "artwork", "ambient")
                 Prefs.npLayout = l[(l.indexOf(Prefs.npLayout) + 1) % l.size]; Nav.toast.value = "Bố cục: ${layoutName(Prefs.npLayout)}"
             })
             MusicButton(Icons.Rounded.Landscape, "Cảnh nền", accent, { onPanel("scenes") })
@@ -534,12 +560,14 @@ private fun SeekBar(pos: Long, dur: Long, accent: Color, modifier: Modifier) {
 @Composable
 private fun MusicButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, accent: Color, onClick: () -> Unit,
-    modifier: Modifier = Modifier, size: Dp = 42.dp, primary: Boolean = false, active: Boolean = false,
+    modifier: Modifier = Modifier, size: Dp = 42.dp, primary: Boolean = false, active: Boolean = false, onLongClick: (() -> Unit)? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
-    Box(contentAlignment = Alignment.TopCenter) {
+    // Fixed footprint: the button never changes size, and its label floats above it without
+    // taking any room, so nothing in the row moves when the focus moves.
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         Surface(
-            onClick = onClick, modifier = modifier.size(size).onFocusChanged { focused = it.isFocused },
+            onClick = onClick, onLongClick = onLongClick, modifier = modifier.size(size).onFocusChanged { focused = it.isFocused },
             shape = ClickableSurfaceDefaults.shape(CircleShape),
             colors = ClickableSurfaceDefaults.colors(
                 containerColor = if (primary) accent else if (active) accent.copy(alpha = 0.28f) else Color(0x1FFFFFFF),
@@ -553,7 +581,9 @@ private fun MusicButton(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Icon(icon, label, Modifier.size(size * 0.48f)) }
         }
         // The label appears above the focused button (so every button explains itself).
-        if (focused) Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1, softWrap = false,
-            modifier = Modifier.offset(y = -(26).dp).background(Color(0xCC000000), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
+        if (focused) Box(Modifier.align(Alignment.TopCenter).wrapContentSize(unbounded = true).offset(y = -(30).dp)) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1, softWrap = false,
+                modifier = Modifier.background(Color(0xCC000000), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
+        }
     }
 }

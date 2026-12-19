@@ -98,6 +98,22 @@ object MusicThemes {
         if (o.has("artBlur")) Prefs.artBlur = o.getInt("artBlur")
     }
 
+    /** Ready-made looks, one press each. */
+    val PRESETS: List<Pair<String, JSONObject>> = listOf(
+        "Mơ màng" to mapOf("sceneMode" to "clouds", "visStyle" to "glow", "lyricsFx" to "blur", "lyricsMode" to "floating", "lyricsFont" to "soft", "fxIntensity" to 0, "particles" to 60, "lightFx" to 70),
+        "Điện ảnh" to mapOf("sceneMode" to "auto", "npLayout" to "center", "lyricsMode" to "cinematic", "lyricsFx" to "blur", "visStyle" to "ring", "fxIntensity" to 1),
+        "Chill sâu" to mapOf("sceneMode" to "cozy", "visStyle" to "glow", "lyricsFx" to "fade", "sceneSpeed" to 70, "fxIntensity" to 0, "particles" to 30, "lyricsFont" to "soft"),
+        "Neon nhịp đập" to mapOf("sceneMode" to "neon", "visStyle" to "neon", "lyricsFx" to "fade", "fxIntensity" to 2, "lightFx" to 100, "lyricsFont" to "bold"),
+        "Kỳ ảo tối" to mapOf("sceneMode" to "nebula", "visStyle" to "particles", "lyricsFx" to "particles", "sceneBright" to 85, "fxIntensity" to 1),
+        "Hoài cổ" to mapOf("sceneMode" to "lounge", "vinylStyle" to "gold", "visStyle" to "analog", "lyricsFont" to "serif", "lyricsFx" to "fade"),
+        "Biển êm" to mapOf("sceneMode" to "ocean", "visStyle" to "wave", "lyricsFx" to "fade", "sceneSpeed" to 70, "fxIntensity" to 0),
+        "Đêm mưa" to mapOf("sceneMode" to "rain", "visStyle" to "glow", "npLayout" to "split", "lyricsMode" to "karaoke", "lyricsFx" to "blur"),
+        "Vũ trụ" to mapOf("sceneMode" to "galaxy", "visStyle" to "rings", "lyricsFx" to "blur", "fxIntensity" to 1),
+        "Lounge sang trọng" to mapOf("sceneMode" to "smoke", "vinylStyle" to "gold", "visStyle" to "mini", "lyricsFont" to "serif", "fxIntensity" to 0),
+        "OLED thuần đen" to mapOf("sceneMode" to "oled", "visStyle" to "off", "particles" to 0, "lightFx" to 0, "vinylGlow" to 30),
+        "Theo ảnh bìa" to mapOf("sceneMode" to Scenes.ARTWORK, "visStyle" to "ring", "lightFx" to 100, "artBlur" to 60, "vinylStyle" to "color"),
+    ).map { (n, m) -> n to JSONObject(m) }
+
     fun list(): List<Pair<String, JSONObject>> = runCatching {
         val a = JSONArray(Prefs.musicThemes); (0 until a.length()).map { a.getJSONObject(it).let { o -> o.getString("name") to o.getJSONObject("cfg") } }
     }.getOrDefault(emptyList())
@@ -131,7 +147,7 @@ object MusicThemes {
         Prefs.fxIntensity = 1; Prefs.sceneBright = 100; Prefs.sceneSpeed = 100; Prefs.vinylStyle = "classic"; Prefs.vinylRpm = 33
         Prefs.vinylSize = 1; Prefs.vinylGlow = 60; Prefs.lyricsFont = "auto"; Prefs.lyricsSize = 100; Prefs.lyricsColor = "accent"
         Prefs.particles = 60; Prefs.lightFx = 70; Prefs.artBlur = 60; Prefs.lyricsAnim = 100; Prefs.lyricsOffset = 0
-        Prefs.chillMode = false; Prefs.parallax = true; Prefs.wordFill = true
+        Prefs.chillMode = false; Prefs.parallax = true; Prefs.wordFill = false; Prefs.sceneFadeMs = 900; Prefs.musicPerf = 5; Prefs.showTech = true
     }
 }
 
@@ -139,7 +155,7 @@ fun modeName(m: String) = when (m) {
     "cinematic" -> "Điện ảnh"; "floating" -> "Lơ lửng"; "full" -> "Toàn bộ"; "minimal" -> "Tối giản"; "none" -> "Tắt lời"; else -> "Karaoke"
 }
 fun layoutName(m: String) = when (m) {
-    "split" -> "Chia đôi"; "floating" -> "Lời lớn"; "gallery" -> "Ảnh bìa lớn"; "ambient" -> "Thư giãn tối giản"; else -> "Đĩa than giữa"
+    "split" -> "Chia đôi"; "floating" -> "Lời lớn"; "gallery" -> "Ảnh bìa lớn"; "artwork" -> "Ảnh bìa toàn màn hình"; "ambient" -> "Thư giãn tối giản"; else -> "Đĩa than giữa"
 }
 fun visName(v: String) = when (v) {
     "bars" -> "Cột sóng"; "neon" -> "Cột neon"; "mini" -> "Equalizer tối giản"; "wave" -> "Dải sóng"; "waves3d" -> "Sóng 3D"
@@ -249,16 +265,25 @@ fun SettingsCenter(openScenes: () -> Unit) {
                     onPrev = { Prefs.visStyle = cyc(l, Prefs.visStyle, -1) }) { Prefs.visStyle = cyc(l, Prefs.visStyle, 1) }
             }
             item { Head("BỐ CỤC & THƯ GIÃN") }
-            item { val l = listOf("center", "split", "floating", "gallery", "ambient"); OptRow("Bố cục", layoutName(Prefs.npLayout), onPrev = { Prefs.npLayout = cyc(l, Prefs.npLayout, -1) }) { Prefs.npLayout = cyc(l, Prefs.npLayout, 1) } }
+            item { val l = listOf("center", "split", "floating", "gallery", "artwork", "ambient"); OptRow("Bố cục", layoutName(Prefs.npLayout), onPrev = { Prefs.npLayout = cyc(l, Prefs.npLayout, -1) }) { Prefs.npLayout = cyc(l, Prefs.npLayout, 1) } }
             item { OptRow("Đồng hồ", if (Prefs.ambientClock) "Hiện" else "Ẩn") { Prefs.ambientClock = !Prefs.ambientClock } }
             item { val l = listOf(0, 1, 3, 5, 10); OptRow("Màn hình chờ sau", if (Prefs.screensaverMin == 0) "Không dùng" else "${Prefs.screensaverMin} phút không bấm", onPrev = { Prefs.screensaverMin = cyc(l, Prefs.screensaverMin, -1) }) { Prefs.screensaverMin = cyc(l, Prefs.screensaverMin, 1) } }
             item { Head("HIỆU NĂNG") }
             item { OptRow("Khung hình cảnh nền", if (Prefs.scene30fps) "30 FPS (tiết kiệm)" else "60 FPS") { Prefs.scene30fps = !Prefs.scene30fps } }
             item {
-                val n = listOf("Đẹp nhất", "Cân bằng", "Mượt nhất (tắt cảnh động)")
-                OptRow("Chất lượng hiệu ứng", n[Prefs.perfMode.coerceIn(0, 2)], "Mượt nhất dùng ảnh bìa làm nền, không vẽ cảnh 3D") { Prefs.perfMode = (Prefs.perfMode + 1) % 3 }
+                val l = listOf(5, 0, 1, 2, 3, 4)
+                OptRow("Chế độ hiệu năng", MusicPerf.name(Prefs.musicPerf) + if (Prefs.musicPerf == 5) " (đang: ${MusicPerf.name(MusicPerf.autoLevel)})" else "",
+                    "Tự động: giảm hạt, làm mờ và độ phân giải cảnh khi TV bắt đầu giật. Hiệu năng: nền ảnh bìa, không cảnh động. OLED: nền đen, ít vùng sáng.",
+                    onPrev = { Prefs.musicPerf = cyc(l, Prefs.musicPerf, -1); MusicPerf.autoLevel = 1 }) { Prefs.musicPerf = cyc(l, Prefs.musicPerf, 1); MusicPerf.autoLevel = 1 }
             }
-            item { Head("CHỦ ĐỀ") }
+            item { val l = listOf(500, 700, 900, 1200); OptRow("Thời gian chuyển cảnh", "${Prefs.sceneFadeMs} ms", onPrev = { Prefs.sceneFadeMs = cyc(l, Prefs.sceneFadeMs, -1) }) { Prefs.sceneFadeMs = cyc(l, Prefs.sceneFadeMs, 1) } }
+            item { OptRow("Thông số âm thanh dưới tên bài", if (Prefs.showTech) "Hiện" else "Ẩn", "Codec, bitrate, tần số lấy mẫu — chỉ những gì nguồn phát thật sự cho biết") { Prefs.showTech = !Prefs.showTech } }
+            item { Head("PRESET NHANH") }
+            items(MusicThemes.PRESETS.size) { i ->
+                val (n, cfg) = MusicThemes.PRESETS[i]
+                OptRow(n, "Áp dụng") { MusicThemes.apply(cfg); Prefs.chillMode = false; Nav.toast.value = "Preset: $n" }
+            }
+            item { Head("CHỦ ĐỀ CỦA BẠN") }
             item { OptRow("Lưu giao diện hiện tại", "Lưu") { val n = MusicThemes.saveCurrent(); Nav.toast.value = "Đã lưu chủ đề “$n”" } }
             item { OptRow("Chủ đề ngẫu nhiên", "Đổi") { MusicThemes.random(); Nav.toast.value = "Đã đổi giao diện ngẫu nhiên" } }
             val themes = MusicThemes.list()
@@ -475,6 +500,76 @@ fun QueuePanel(accent: Color) {
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * What is really known about the audio, for the small line under the title: codec, bitrate,
+ * sample rate / bit depth, channels — from the decoder's format or the source's declared stream.
+ * Unknown parts are simply left out ("AUDIO" if nothing is known). LOSSLESS only for lossless
+ * codecs; HI-RES only with a known ≥24-bit depth above 48 kHz.
+ */
+@UnstableApi
+fun audioTechLine(): String {
+    val f = PlayerManager.exo.audioFormat ?: return "AUDIO"
+    val mime = f.sampleMimeType ?: f.containerMimeType ?: ""
+    val codec = when {
+        mime.contains("opus") -> "OPUS"; mime.contains("mp4a") -> "AAC"; mime.contains("mpeg") && !mime.contains("mpegurl") -> "MP3"
+        mime.contains("flac") -> "FLAC"; mime.contains("alac") -> "ALAC"; mime.contains("vorbis") -> "VORBIS"
+        mime.contains("eac3-joc") -> "DOLBY ATMOS"; mime.contains("eac3") -> "E-AC-3"; mime.contains("ac3") -> "AC-3"; mime.contains("ac4") -> "AC-4"
+        mime.contains("dts") -> "DTS"; mime.contains("true-hd") || mime.contains("truehd") -> "TRUEHD"; mime.contains("raw") -> "PCM"
+        else -> "AUDIO"
+    }
+    val lossless = codec in setOf("FLAC", "ALAC", "PCM", "TRUEHD")
+    val kbps = (f.averageBitrate.takeIf { it > 0 } ?: f.bitrate.takeIf { it > 0 })?.let { it / 1000 } ?: PlayerManager.sourceAudioKbps.takeIf { it > 0 }
+    val bits = when (f.pcmEncoding) {
+        androidx.media3.common.C.ENCODING_PCM_16BIT -> 16; androidx.media3.common.C.ENCODING_PCM_24BIT -> 24
+        androidx.media3.common.C.ENCODING_PCM_32BIT, androidx.media3.common.C.ENCODING_PCM_FLOAT -> 32; else -> 0
+    }
+    val rate = f.sampleRate.takeIf { it > 0 }
+    val ch = when (f.channelCount) { 1 -> "MONO"; 2 -> "STEREO"; 6 -> "5.1"; 8 -> "7.1"; else -> null }
+    return listOfNotNull(
+        codec,
+        if (lossless && bits > 0 && rate != null) "$bits-bit / ${fmtKhz(rate)}" else rate?.let { fmtKhz(it) },
+        if (!lossless) kbps?.let { "$it kbps" } else null,
+        ch,
+        if (lossless) (if (bits >= 24 && (rate ?: 0) > 48000) "HI-RES LOSSLESS" else "LOSSLESS") else null,
+    ).joinToString("  ·  ")
+}
+
+private fun fmtKhz(hz: Int) = (hz / 1000f).let { if (it % 1f == 0f) "${it.toInt()} kHz" else "%.1f kHz".format(it) }
+
+/**
+ * Lyrics sync tool: nudge the lyrics earlier/later for this song (saved per song), while the
+ * current line plays right here to check it.
+ */
+@UnstableApi
+@Composable
+fun LyricsSync(item: Item, lines: List<vn.aio.core.model.LyricLine>?, accent: Color, mood: Mood?, genre: Genre?, clock: () -> Long) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(80); runCatching { first.requestFocus() } }
+    var off by remember(item.key) { mutableIntStateOf(LyricsTiming.songOffset) }
+    fun set(v: Int) { LyricsTiming.setOffset(item.key, v); off = LyricsTiming.songOffset }
+    PanelFrame("Đồng bộ lời bài này", 640.dp) {
+        Text("Nếu lời chạy trước tiếng hát, bấm “Trễ hơn”; chạy sau thì “Sớm hơn”. Lưu riêng cho bài này.",
+            style = MaterialTheme.typography.bodyMedium, color = C.Text2)
+        Spacer(Modifier.height(14.dp))
+        Text((if (off > 0) "Sớm hơn " else if (off < 0) "Trễ hơn " else "Đúng mốc gốc ") + (if (off != 0) "%.1f giây".format(kotlin.math.abs(off) / 1000f) else ""),
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), color = Color(0xFFFFD9A0))
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("−1 giây", { set(off - 1000) })
+            Box(Modifier.focusRequester(first)) { Pill("−0.1", { set(off - 100) }) }
+            Pill("+0.1", { set(off + 100) })
+            Pill("+1 giây", { set(off + 1000) })
+            Pill("Về 0", { set(0) })
+        }
+        Text("(−) trễ hơn · (+) sớm hơn · tối đa ±5 giây", style = MaterialTheme.typography.labelSmall, color = C.Text3, modifier = Modifier.padding(top = 6.dp))
+        Spacer(Modifier.height(24.dp))
+        Text("Câu đang hát", style = MaterialTheme.typography.labelLarge, color = C.Text3)
+        Box(Modifier.fillMaxWidth().height(200.dp)) {
+            LyricsStage(lines, false, "cinematic", accent, mood, genre, false, clock, Modifier.fillMaxSize(), scale = 0.8f)
         }
     }
 }

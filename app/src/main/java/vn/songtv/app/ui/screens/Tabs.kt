@@ -257,7 +257,7 @@ fun SettingsScreen() {
         item { Setting("Thanh nhạc đang phát trên menu", onOff(Prefs.miniPlayer), "Ảnh bìa, tên bài, tiến trình và nút dừng/phát ở thanh trên cùng.") { Prefs.miniPlayer = !Prefs.miniPlayer } }
         item {
             Setting("Bố cục màn hình nghe nhạc", vn.songtv.app.music.layoutName(Prefs.npLayout), "Đĩa than giữa, Chia đôi, Lời lớn, Ảnh bìa lớn hoặc Thư giãn tối giản. Mọi tùy chỉnh khác (cảnh nền, lời, sóng nhạc, đĩa than, chủ đề) ở nút Tùy chỉnh trong màn hình nghe nhạc.") {
-                val l = listOf("center", "split", "floating", "gallery", "ambient"); Prefs.npLayout = l[(l.indexOf(Prefs.npLayout) + 1) % l.size]
+                val l = listOf("center", "split", "floating", "gallery", "artwork", "ambient"); Prefs.npLayout = l[(l.indexOf(Prefs.npLayout) + 1) % l.size]
             }
         }
         item { Section("Phim & Series") }

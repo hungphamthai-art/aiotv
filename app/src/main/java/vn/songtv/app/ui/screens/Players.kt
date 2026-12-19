@@ -91,6 +91,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -803,11 +804,16 @@ private fun MiniControls(focusSeek: Boolean, onKey: () -> Unit, up: () -> Unit, 
             RoundIcon(Icons.Rounded.Replay10, { PlayerManager.exo.seekBack(); pos = PlayerManager.exo.currentPosition }, size = 44.dp)
             RoundIcon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, { PlayerManager.togglePlay() }, Modifier.focusRequester(playF), size = 50.dp, big = true)
             RoundIcon(Icons.Rounded.Forward10, { PlayerManager.exo.seekForward(); pos = PlayerManager.exo.currentPosition }, size = 44.dp)
-            Spacer(Modifier.width(22.dp))
+            Spacer(Modifier.width(18.dp))
             // Middle: what is chosen right now — subtitles, audio, source — one press to change.
-            QuickChoices(openDrawer)
-            Spacer(Modifier.weight(1f))
-            // Right: previous / next (episode for series, video otherwise).
+            // It has its own lane (scrolls if it ever gets long) so the buttons on the right are
+            // never pushed off screen, and changing labels never shift anything outside it.
+            Box(Modifier.weight(1f).clipToBounds()) {
+                Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(vertical = 6.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) { QuickChoices(openDrawer) }
+            }
+            Spacer(Modifier.width(12.dp))
+            // Right: previous / next (episode for series, video otherwise) — fixed, always visible.
             val series = remember(PlayerManager.current.collectAsState().value) { PlayerManager.seasonEpisodes().first.isNotEmpty() }
             if (series) {
                 Pill("Tập trước", { PlayerManager.previous() }, icon = Icons.Rounded.SkipPrevious)
@@ -856,6 +862,9 @@ private fun YtActions(cur: Item, openDrawer: (String) -> Unit) {
     }, icon = Icons.Rounded.Subscriptions, selected = subscribed)
 }
 
+/** Keeps a pill label short so the row keeps its shape (the drawer shows the full name). */
+private fun String.short(max: Int = 16) = if (length <= max) this else take(max - 1).trimEnd() + "…"
+
 /** Layer 1: current subtitles / audio / source as small pills (the drawers change them). */
 @UnstableApi
 @Composable
@@ -877,13 +886,13 @@ private fun QuickChoices(openDrawer: (String) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         // YouTube: like / dislike / subscribe / comments, like the YouTube app.
         if (yt) { YtActions(cur!!, openDrawer); Spacer(Modifier.width(6.dp)) }
-        Pill(if (yt) (if (sub is vn.songtv.app.player.SubChoice.Off) "Phụ đề" else vn.songtv.app.player.Lang.name(sub.lang))
-            else "Phụ đề: " + (if (sub is vn.songtv.app.player.SubChoice.Off) "tắt" else vn.songtv.app.player.Lang.name(sub.lang)),
+        Pill((if (yt) (if (sub is vn.songtv.app.player.SubChoice.Off) "Phụ đề" else vn.songtv.app.player.Lang.name(sub.lang))
+            else "Phụ đề: " + (if (sub is vn.songtv.app.player.SubChoice.Off) "tắt" else vn.songtv.app.player.Lang.name(sub.lang))).short(),
             { openDrawer("subs") }, icon = Icons.Rounded.Subtitles)
-        if (audio != null && (!yt || audioTracks > 1)) Pill(audio, { openDrawer("audio") }, icon = Icons.Rounded.Headphones)
+        if (audio != null && (!yt || audioTracks > 1)) Pill(audio.short(), { openDrawer("audio") }, icon = Icons.Rounded.Headphones)
         if (stream != null) {
             val t = vn.aio.core.model.StreamTags.parse(stream.title)
-            Pill(listOf(t.qualityLabel.takeIf { it != "?" } ?: "", t.hdr).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "Nguồn" },
+            Pill(listOf(t.qualityLabel.takeIf { it != "?" } ?: "", t.hdr).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "Nguồn" }.short(),
                 { openDrawer("sources") }, icon = Icons.Rounded.SwapHoriz)
         }
     }
